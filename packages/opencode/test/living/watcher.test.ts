@@ -1,83 +1,80 @@
 /**
  * 集成测试 LivingWatcher.
  *
- * 不依赖真实 file watcher binding —— 用 watcher.evaluate(...) 直接喂事件,
- * 验证规则匹配 → 发布 LivingEvent.TaskSpawned。
+ * 用 opencode 内部的 testEffect + provideTmpdirInstance:
+ *  - 单一 Effect scope 把 watcher 和 test body 跑在一起
+ *  - Bus.Service 是共享 instance(否则两边走两个 PubSub 谁也看不到谁)
+ *  - tmpdir 自动清理 + Instance.provide 自动绑定 ALS
  */
 
-import { describe, expect, test } from "bun:test"
+import { describe, expect } from "bun:test"
 import path from "path"
 import fs from "fs/promises"
-import { ConfigProvider, Deferred, Effect, Fiber, Layer, ManagedRuntime } from "effect"
-import { tmpdir } from "../fixture/fixture"
+import { ConfigProvider, Effect, Layer } from "effect"
+import { AppFileSystem } from "@opencode-ai/shared/filesystem"
+import { provideTmpdirInstance } from "../fixture/fixture"
+import { testEffect } from "../lib/effect"
 import { Bus } from "../../src/bus"
-import { Config } from "../../src/config"
-import { Instance } from "../../src/project/instance"
+import * as CrossSpawnSpawner from "../../src/effect/cross-spawn-spawner"
 import { LivingWatcher } from "../../src/living/watcher"
 import { LivingEvent } from "../../src/living/event"
 
 const livingConfigLayer = ConfigProvider.layer(
-  ConfigProvider.fromUnknown({
-    OPENCODE_EXPERIMENTAL_LIVING: "true",
-  }),
+  ConfigProvider.fromUnknown({ OPENCODE_EXPERIMENTAL_LIVING: "true" }),
 )
 
-async function withWatcher<A>(
-  directory: string,
-  body: (svc: LivingWatcher.Interface) => Promise<A>,
-): Promise<A> {
-  return Instance.provide({
-    directory,
-    fn: async () => {
-      const layer: Layer.Layer<LivingWatcher.Service, never, never> = LivingWatcher.layer.pipe(
-        Layer.provide(Bus.layer),
-        Layer.provide(Config.defaultLayer),
-        Layer.provide(livingConfigLayer),
-      )
-      const rt = ManagedRuntime.make(layer)
-      try {
-        return await rt.runPromise(LivingWatcher.Service.use((s) => Effect.promise(() => body(s))))
-      } finally {
-        await rt.dispose()
-      }
-    },
-  })
-}
+const node = CrossSpawnSpawner.defaultLayer
+// provideMerge keeps Bus + AppFileSystem in the resulting layer's service set,
+// so test body can `yield* Bus.Service` and 跟 watcher 共享同一 instance。
+const layer = LivingWatcher.layer.pipe(
+  Layer.provideMerge(Bus.layer),
+  Layer.provideMerge(AppFileSystem.defaultLayer),
+  Layer.provide(livingConfigLayer),
+  Layer.provideMerge(node),
+)
 
-async function withRule(opts: { dir: string; name: string; body: string }) {
-  const livingDir = path.join(opts.dir, ".opencode", "living")
+const it = testEffect(layer)
+
+async function writeRule(dir: string, name: string, body: string) {
+  const livingDir = path.join(dir, ".opencode", "living")
   await fs.mkdir(livingDir, { recursive: true })
-  await fs.writeFile(path.join(livingDir, `${opts.name}.md`), opts.body, "utf8")
+  await fs.writeFile(path.join(livingDir, `${name}.md`), body, "utf8")
 }
 
 describe("LivingWatcher (integration)", () => {
-  test("loads rules from .opencode/living and exposes them", async () => {
-    await using tmp = await tmpdir()
-    await withRule({
-      dir: tmp.path,
-      name: "demo",
-      body: `---
+  it.live("loads rules from .opencode/living and exposes them", () =>
+    provideTmpdirInstance((dir) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          writeRule(
+            dir,
+            "demo",
+            `---
 match:
   fileGlob: "**/*.ts"
 agent: build
 ---
 do something
 `,
-    })
-    await withWatcher(tmp.path, async (svc) => {
-      const rules = await Effect.runPromise(svc.rules())
-      expect(rules).toHaveLength(1)
-      expect(rules[0].name).toBe("demo")
-      expect(rules[0].agent).toBe("build")
-    })
-  })
+          ),
+        )
+        const svc = yield* LivingWatcher.Service
+        const rules = yield* svc.rules()
+        expect(rules).toHaveLength(1)
+        expect(rules[0].name).toBe("demo")
+        expect(rules[0].agent).toBe("build")
+      }),
+    ),
+  )
 
-  test("evaluates a file change against rule and publishes TaskSpawned", async () => {
-    await using tmp = await tmpdir()
-    await withRule({
-      dir: tmp.path,
-      name: "todo-opt",
-      body: `---
+  it.live("evaluates a file change against rule and publishes TaskSpawned", () =>
+    provideTmpdirInstance((dir) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          writeRule(
+            dir,
+            "todo-opt",
+            `---
 match:
   fileGlob: "**/*.ts"
   contentIncludes: "TODO: optimize"
@@ -86,91 +83,83 @@ speculation: 2
 ---
 optimize {{file}}
 `,
-    })
-    const targetFile = path.join(tmp.path, "src", "foo.ts")
-    await fs.mkdir(path.dirname(targetFile), { recursive: true })
-    await fs.writeFile(targetFile, "// TODO: optimize this query\nexport const q = 1\n", "utf8")
+          ),
+        )
+        const targetFile = path.join(dir, "src", "foo.ts")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(path.dirname(targetFile), { recursive: true })
+          await fs.writeFile(targetFile, "// TODO: optimize this query\nexport const q = 1\n", "utf8")
+        })
 
-    await withWatcher(tmp.path, async (svc) => {
-      const observed = await Effect.runPromise(
-        Effect.gen(function* () {
-          const deferred = yield* Deferred.make<{
-            taskID: string
-            ruleName: string
-            agent: string
-            targetFile: string
-            speculation: number
-          }>()
-          const fiber = yield* Effect.forkScoped(
-            Bus.Service.use((bus) =>
-              bus.subscribeCallback(LivingEvent.Event.TaskSpawned, (evt) => {
-                Deferred.doneUnsafe(deferred, Effect.succeed(evt.properties as any))
-              }),
-            ),
-          )
-          // give subscription a tick
-          yield* Effect.sleep(50)
-          yield* svc.evaluate({ file: targetFile, event: "change" })
-          const result = yield* Deferred.await(deferred).pipe(Effect.timeout(2000))
-          yield* Fiber.interrupt(fiber)
-          return result
-        }).pipe(Effect.provide(Bus.layer), Effect.scoped),
-      )
+        const svc = yield* LivingWatcher.Service
+        const bus = yield* Bus.Service
+        let received: any
+        const unsub = yield* bus.subscribeCallback(LivingEvent.Event.TaskSpawned, (evt) => {
+          received = evt.properties
+        })
+        yield* Effect.sleep("20 millis")
+        yield* svc.evaluate({ file: targetFile, event: "change" })
+        // poll up to 2s
+        for (let i = 0; i < 100 && !received; i++) yield* Effect.sleep("20 millis")
+        unsub()
 
-      expect(observed.ruleName).toBe("todo-opt")
-      expect(observed.agent).toBe("build")
-      expect(observed.targetFile).toBe(targetFile)
-      expect(observed.speculation).toBe(2)
-      expect(observed.taskID).toMatch(/^ltsk_/)
-    })
-  })
+        expect(received).toBeDefined()
+        expect(received.ruleName).toBe("todo-opt")
+        expect(received.agent).toBe("build")
+        expect(received.targetFile).toBe(targetFile)
+        expect(received.speculation).toBe(2)
+        expect(received.taskID).toMatch(/^ltsk_/)
+      }),
+    ),
+  )
 
-  test("does not publish when contentIncludes does not match", async () => {
-    await using tmp = await tmpdir()
-    await withRule({
-      dir: tmp.path,
-      name: "todo-opt",
-      body: `---
+  it.live("does not publish when contentIncludes does not match", () =>
+    provideTmpdirInstance((dir) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          writeRule(
+            dir,
+            "todo-opt",
+            `---
 match:
   fileGlob: "**/*.ts"
   contentIncludes: "TODO: optimize"
 agent: build
 ---
-optimize {{file}}
+do
 `,
-    })
-    const targetFile = path.join(tmp.path, "src", "bar.ts")
-    await fs.mkdir(path.dirname(targetFile), { recursive: true })
-    await fs.writeFile(targetFile, "export const x = 1\n", "utf8")
+          ),
+        )
+        const targetFile = path.join(dir, "src", "bar.ts")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(path.dirname(targetFile), { recursive: true })
+          await fs.writeFile(targetFile, "export const x = 1\n", "utf8")
+        })
 
-    await withWatcher(tmp.path, async (svc) => {
-      const seen = await Effect.runPromise(
-        Effect.gen(function* () {
-          let count = 0
-          const fiber = yield* Effect.forkScoped(
-            Bus.Service.use((bus) =>
-              bus.subscribeCallback(LivingEvent.Event.TaskSpawned, () => {
-                count++
-              }),
-            ),
-          )
-          yield* Effect.sleep(50)
-          yield* svc.evaluate({ file: targetFile, event: "change" })
-          yield* Effect.sleep(150)
-          yield* Fiber.interrupt(fiber)
-          return count
-        }).pipe(Effect.provide(Bus.layer), Effect.scoped),
-      )
-      expect(seen).toBe(0)
-    })
-  })
+        const svc = yield* LivingWatcher.Service
+        const bus = yield* Bus.Service
+        let count = 0
+        const unsub = yield* bus.subscribeCallback(LivingEvent.Event.TaskSpawned, () => {
+          count++
+        })
+        yield* Effect.sleep("20 millis")
+        yield* svc.evaluate({ file: targetFile, event: "change" })
+        yield* Effect.sleep("150 millis")
+        unsub()
 
-  test("debounces repeat events to the same file/rule", async () => {
-    await using tmp = await tmpdir()
-    await withRule({
-      dir: tmp.path,
-      name: "debounce-rule",
-      body: `---
+        expect(count).toBe(0)
+      }),
+    ),
+  )
+
+  it.live("debounces repeat events to the same file/rule", () =>
+    provideTmpdirInstance((dir) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          writeRule(
+            dir,
+            "debounce",
+            `---
 match:
   fileGlob: "**/*.ts"
 agent: build
@@ -178,155 +167,153 @@ debounceMs: 1000
 ---
 do
 `,
-    })
-    const targetFile = path.join(tmp.path, "src", "spam.ts")
-    await fs.mkdir(path.dirname(targetFile), { recursive: true })
-    await fs.writeFile(targetFile, "x", "utf8")
+          ),
+        )
+        const targetFile = path.join(dir, "src", "spam.ts")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(path.dirname(targetFile), { recursive: true })
+          await fs.writeFile(targetFile, "x", "utf8")
+        })
 
-    await withWatcher(tmp.path, async (svc) => {
-      const seen = await Effect.runPromise(
-        Effect.gen(function* () {
-          let count = 0
-          const fiber = yield* Effect.forkScoped(
-            Bus.Service.use((bus) =>
-              bus.subscribeCallback(LivingEvent.Event.TaskSpawned, () => {
-                count++
-              }),
-            ),
-          )
-          yield* Effect.sleep(50)
-          yield* svc.evaluate({ file: targetFile, event: "change" })
-          yield* svc.evaluate({ file: targetFile, event: "change" })
-          yield* svc.evaluate({ file: targetFile, event: "change" })
-          yield* Effect.sleep(150)
-          yield* Fiber.interrupt(fiber)
-          return count
-        }).pipe(Effect.provide(Bus.layer), Effect.scoped),
-      )
-      expect(seen).toBe(1)
-    })
-  })
+        const svc = yield* LivingWatcher.Service
+        const bus = yield* Bus.Service
+        let count = 0
+        const unsub = yield* bus.subscribeCallback(LivingEvent.Event.TaskSpawned, () => {
+          count++
+        })
+        yield* Effect.sleep("20 millis")
+        yield* svc.evaluate({ file: targetFile, event: "change" })
+        yield* svc.evaluate({ file: targetFile, event: "change" })
+        yield* svc.evaluate({ file: targetFile, event: "change" })
+        yield* Effect.sleep("200 millis")
+        unsub()
 
-  test("ignores delete events", async () => {
-    await using tmp = await tmpdir()
-    await withRule({
-      dir: tmp.path,
-      name: "any-ts",
-      body: `---
+        expect(count).toBe(1)
+      }),
+    ),
+  )
+
+  it.live("ignores delete events", () =>
+    provideTmpdirInstance((dir) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          writeRule(
+            dir,
+            "any-ts",
+            `---
 match:
   fileGlob: "**/*.ts"
 agent: build
 ---
 do
 `,
-    })
-    await withWatcher(tmp.path, async (svc) => {
-      const seen = await Effect.runPromise(
-        Effect.gen(function* () {
-          let count = 0
-          const fiber = yield* Effect.forkScoped(
-            Bus.Service.use((bus) =>
-              bus.subscribeCallback(LivingEvent.Event.TaskSpawned, () => {
-                count++
-              }),
-            ),
-          )
-          yield* Effect.sleep(50)
-          yield* svc.evaluate({ file: path.join(tmp.path, "x.ts"), event: "unlink" })
-          yield* Effect.sleep(150)
-          yield* Fiber.interrupt(fiber)
-          return count
-        }).pipe(Effect.provide(Bus.layer), Effect.scoped),
-      )
-      expect(seen).toBe(0)
-    })
-  })
+          ),
+        )
+        const svc = yield* LivingWatcher.Service
+        const bus = yield* Bus.Service
+        let count = 0
+        const unsub = yield* bus.subscribeCallback(LivingEvent.Event.TaskSpawned, () => {
+          count++
+        })
+        yield* Effect.sleep("20 millis")
+        yield* svc.evaluate({ file: path.join(dir, "x.ts"), event: "unlink" })
+        yield* Effect.sleep("150 millis")
+        unsub()
+        expect(count).toBe(0)
+      }),
+    ),
+  )
 
-  test("ignores changes inside .opencode/living/", async () => {
-    await using tmp = await tmpdir()
-    await withRule({
-      dir: tmp.path,
-      name: "all-ts",
-      body: `---
+  it.live("ignores changes inside .opencode/living/", () =>
+    provideTmpdirInstance((dir) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          writeRule(
+            dir,
+            "all-ts",
+            `---
 match:
   fileGlob: "**/*.ts"
 agent: build
 ---
 do
 `,
-    })
-    const trickFile = path.join(tmp.path, ".opencode", "living", "rogue.ts")
-    await withWatcher(tmp.path, async (svc) => {
-      const seen = await Effect.runPromise(
-        Effect.gen(function* () {
-          let count = 0
-          const fiber = yield* Effect.forkScoped(
-            Bus.Service.use((bus) =>
-              bus.subscribeCallback(LivingEvent.Event.TaskSpawned, () => {
-                count++
-              }),
-            ),
-          )
-          yield* Effect.sleep(50)
-          yield* svc.evaluate({ file: trickFile, event: "change" })
-          yield* Effect.sleep(100)
-          yield* Fiber.interrupt(fiber)
-          return count
-        }).pipe(Effect.provide(Bus.layer), Effect.scoped),
-      )
-      expect(seen).toBe(0)
-    })
-  })
+          ),
+        )
+        const svc = yield* LivingWatcher.Service
+        const bus = yield* Bus.Service
+        let count = 0
+        const unsub = yield* bus.subscribeCallback(LivingEvent.Event.TaskSpawned, () => {
+          count++
+        })
+        yield* Effect.sleep("20 millis")
+        yield* svc.evaluate({ file: path.join(dir, ".opencode", "living", "rogue.ts"), event: "change" })
+        yield* Effect.sleep("150 millis")
+        unsub()
+        expect(count).toBe(0)
+      }),
+    ),
+  )
 
-  test("reload picks up newly added rules", async () => {
-    await using tmp = await tmpdir()
-    await withWatcher(tmp.path, async (svc) => {
-      let rules = await Effect.runPromise(svc.rules())
-      expect(rules).toHaveLength(0)
+  it.live("reload picks up newly added rules", () =>
+    provideTmpdirInstance((dir) =>
+      Effect.gen(function* () {
+        const svc = yield* LivingWatcher.Service
+        let rules = yield* svc.rules()
+        expect(rules).toHaveLength(0)
 
-      await withRule({
-        dir: tmp.path,
-        name: "added",
-        body: `---
+        yield* Effect.promise(() =>
+          writeRule(
+            dir,
+            "added",
+            `---
 match: { fileGlob: "**/*.ts" }
 agent: build
 ---
 do
 `,
-      })
-      await Effect.runPromise(svc.reload())
-      rules = await Effect.runPromise(svc.rules())
-      expect(rules).toHaveLength(1)
-      expect(rules[0].name).toBe("added")
-    })
-  })
+          ),
+        )
+        yield* svc.reload()
+        rules = yield* svc.rules()
+        expect(rules).toHaveLength(1)
+        expect(rules[0].name).toBe("added")
+      }),
+    ),
+  )
 
-  test("malformed rule files are skipped, others still load", async () => {
-    await using tmp = await tmpdir()
-    await withRule({
-      dir: tmp.path,
-      name: "good",
-      body: `---
+  it.live("malformed rule files are skipped, others still load", () =>
+    provideTmpdirInstance((dir) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          writeRule(
+            dir,
+            "good",
+            `---
 match: { fileGlob: "**/*.ts" }
 agent: build
 ---
 do
 `,
-    })
-    await withRule({
-      dir: tmp.path,
-      name: "bad",
-      body: `---
+          ),
+        )
+        yield* Effect.promise(() =>
+          writeRule(
+            dir,
+            "bad",
+            `---
 match: { fileGlob: "**/*.ts" }
 # missing agent
 ---
 do
 `,
-    })
-    await withWatcher(tmp.path, async (svc) => {
-      const rules = await Effect.runPromise(svc.rules())
-      expect(rules).toHaveLength(1)
-      expect(rules[0].name).toBe("good")
-    })
-  })
+          ),
+        )
+        const svc = yield* LivingWatcher.Service
+        const rules = yield* svc.rules()
+        expect(rules).toHaveLength(1)
+        expect(rules[0].name).toBe("good")
+      }),
+    ),
+  )
 })

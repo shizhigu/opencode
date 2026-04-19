@@ -20,10 +20,9 @@ import { FileWatcher } from "@/file/watcher"
 import { Instance } from "@/project/instance"
 import { Log } from "@/util"
 import { Event } from "./event"
-import { findMatchedLine, matches, type Rule } from "./rule"
+import { findMatchedLine, matches, matchesPath, type Rule } from "./rule"
 import { LivingLoader } from "./loader"
 import { TaskID } from "./schema"
-import { Config } from "@/config"
 
 const log = Log.create({ service: "living.watcher" })
 
@@ -63,7 +62,8 @@ const evaluateOne = Effect.fn("LivingWatcher.evaluateOne")(function* (
   // 任何路径在 living/ 自身的不响应,防递归
   if (relativeFile.startsWith(".opencode/living/") || relativeFile.startsWith(".opencode/living-runs/")) return
 
-  const candidates = state.rules.filter((r) => matches(r, { file: input.file, relativeFile, content: undefined }))
+  // 先 path-only 粗筛(无 IO),再按需读 content 做精筛
+  const candidates = state.rules.filter((r) => matchesPath(r, { file: input.file, relativeFile }))
   if (candidates.length === 0) return
 
   // 只有当至少一条规则需要 contentIncludes,才读文件
@@ -98,7 +98,7 @@ const evaluateOne = Effect.fn("LivingWatcher.evaluateOne")(function* (
   }
 })
 
-export const layer: Layer.Layer<Service, never, Bus.Service | AppFileSystem.Service | Config.Service> = Layer.effect(
+export const layer: Layer.Layer<Service, never, Bus.Service | AppFileSystem.Service> = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
@@ -108,7 +108,7 @@ export const layer: Layer.Layer<Service, never, Bus.Service | AppFileSystem.Serv
     const state = yield* InstanceState.make<State>(
       Effect.fn("LivingWatcher.state")(function* () {
         const initialRules = enabled
-          ? yield* LivingLoader.loadAll().pipe(Effect.catch(() => Effect.succeed([] as Rule[])))
+          ? yield* LivingLoader.loadAll({ fs }).pipe(Effect.catch(() => Effect.succeed([] as Rule[])))
           : []
         const value: State = {
           rules: initialRules,
@@ -151,7 +151,7 @@ export const layer: Layer.Layer<Service, never, Bus.Service | AppFileSystem.Serv
       }),
       reload: Effect.fn("LivingWatcher.reload")(function* () {
         const s = yield* InstanceState.get(state)
-        const next = yield* LivingLoader.loadAll().pipe(Effect.catch(() => Effect.succeed([] as Rule[])))
+        const next = yield* LivingLoader.loadAll({ fs }).pipe(Effect.catch(() => Effect.succeed([] as Rule[])))
         s.rules = next
         s.lastFire.clear()
         log.info("rules reloaded", { count: next.length })
@@ -160,6 +160,8 @@ export const layer: Layer.Layer<Service, never, Bus.Service | AppFileSystem.Serv
   }),
 )
 
-export const defaultLayer = layer.pipe(Layer.provide(Bus.layer), Layer.provide(Config.defaultLayer))
+export const defaultLayer = Layer.suspend(() =>
+  layer.pipe(Layer.provide(Bus.layer), Layer.provide(AppFileSystem.defaultLayer)),
+)
 
 export * as LivingWatcher from "./watcher"

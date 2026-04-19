@@ -16,7 +16,7 @@ import path from "path"
 import matter from "gray-matter"
 import z from "zod"
 import { Glob } from "@opencode-ai/shared/util/glob"
-import { RuleName } from "./schema"
+import { ruleName, type RuleName } from "./schema"
 
 export const Match = z.object({
   fileGlob: z.string().min(1),
@@ -76,7 +76,7 @@ export function parse(source: string, raw: string): Rule {
     throw new RuleParseError(source, new Error("rule body (task template) must not be empty"))
   }
   return {
-    name: RuleName.make(path.basename(source, path.extname(source))),
+    name: ruleName(path.basename(source, path.extname(source))),
     source,
     agent: frontmatter.agent,
     match: frontmatter.match,
@@ -87,18 +87,36 @@ export function parse(source: string, raw: string): Rule {
   }
 }
 
+/**
+ * 路径(glob)匹配。**只检查文件路径**,不看 content。
+ *
+ * 调用方先用这个做粗筛(O(1) 不读文件),再决定是否读 content 做 matchesContent 二次确认。
+ */
+export function matchesPath(rule: Rule, input: { file: string; relativeFile?: string }): boolean {
+  const candidates = [input.file, input.relativeFile].filter((x): x is string => Boolean(x))
+  return candidates.some((c) => Glob.match(rule.match.fileGlob, c))
+}
+
+/**
+ * 内容匹配:contentIncludes 是 undefined 时直接 true。
+ */
+export function matchesContent(rule: Rule, content: string | undefined): boolean {
+  if (rule.match.contentIncludes === undefined) return true
+  if (content === undefined) return false
+  return content.includes(rule.match.contentIncludes)
+}
+
+/**
+ * 路径 + 内容 双重匹配。content === undefined 且 rule 需要 content 时返回 false。
+ * 用于已经读过 content 的场景。如果只想做粗筛,用 matchesPath。
+ */
 export function matches(
   rule: Rule,
   input: { file: string; relativeFile?: string; content?: string | undefined },
 ): boolean {
-  const candidates = [input.file, input.relativeFile].filter((x): x is string => Boolean(x))
-  const globOk = candidates.some((c) => Glob.match(rule.match.fileGlob, c))
-  if (!globOk) return false
-  if (rule.match.contentIncludes !== undefined) {
-    if (input.content === undefined) return false
-    if (!input.content.includes(rule.match.contentIncludes)) return false
-  }
-  return true
+  if (!matchesPath(rule, input)) return false
+  if (rule.match.contentIncludes === undefined) return true
+  return matchesContent(rule, input.content)
 }
 
 export interface RenderInput {

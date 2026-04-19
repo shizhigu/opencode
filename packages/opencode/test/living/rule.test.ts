@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test"
 import {
   parse,
   matches,
+  matchesPath,
+  matchesContent,
   render,
   findMatchedLine,
   RuleParseError,
@@ -179,6 +181,36 @@ body
 
   test("contentIncludes is case sensitive", () => {
     expect(matches(sampleRule, { file: "/abs/foo.ts", content: "todo: optimize" })).toBe(false)
+  })
+})
+
+describe("LivingRule.matchesPath / matchesContent (split helpers)", () => {
+  const ruleWithCi = parse("/r.md", SAMPLE)
+  const ruleNoCi = parse(
+    "/r.md",
+    `---
+match: { fileGlob: "**/*.ts" }
+agent: build
+---
+body
+`,
+  )
+
+  test("matchesPath ignores contentIncludes — useful as cheap pre-filter", () => {
+    expect(matchesPath(ruleWithCi, { file: "/abs/foo.ts", relativeFile: "src/foo.ts" })).toBe(true)
+    expect(matchesPath(ruleNoCi, { file: "/abs/foo.ts", relativeFile: "src/foo.ts" })).toBe(true)
+    expect(matchesPath(ruleWithCi, { file: "/abs/foo.py", relativeFile: "foo.py" })).toBe(false)
+  })
+
+  test("matchesContent — undefined contentIncludes always passes", () => {
+    expect(matchesContent(ruleNoCi, undefined)).toBe(true)
+    expect(matchesContent(ruleNoCi, "anything")).toBe(true)
+  })
+
+  test("matchesContent — needle missing → false", () => {
+    expect(matchesContent(ruleWithCi, undefined)).toBe(false)
+    expect(matchesContent(ruleWithCi, "no markers")).toBe(false)
+    expect(matchesContent(ruleWithCi, "// TODO: optimize this")).toBe(true)
   })
 })
 
