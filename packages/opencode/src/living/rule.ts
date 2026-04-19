@@ -49,12 +49,13 @@ export const DEFAULT_TIMEOUT_MS = 90_000
 export const DEFAULT_DEBOUNCE_MS = 2_000
 
 export class RuleParseError extends Error {
-  constructor(
-    readonly source: string,
-    readonly cause: unknown,
-  ) {
+  readonly source: string
+  override readonly cause: unknown
+  constructor(source: string, cause: unknown) {
     super(`failed to parse living rule from ${source}: ${cause instanceof Error ? cause.message : String(cause)}`)
     this.name = "RuleParseError"
+    this.source = source
+    this.cause = cause
   }
 }
 

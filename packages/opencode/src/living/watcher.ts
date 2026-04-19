@@ -34,6 +34,7 @@ interface State {
 export interface Interface {
   readonly init: () => Effect.Effect<void>
   readonly rules: () => Effect.Effect<Rule[]>
+  readonly getRule: (name: string) => Effect.Effect<Rule | undefined>
   /**
    * 同步推一个 file change 给 watcher 做评估(测试用,生产走 FileWatcher 订阅)。
    */
@@ -52,8 +53,8 @@ function debounceKey(ruleName: string, file: string) {
 
 const evaluateOne = Effect.fn("LivingWatcher.evaluateOne")(function* (
   state: State,
-  fs: AppFileSystem.Service,
-  bus: Bus.Service,
+  fs: AppFileSystem.Interface,
+  bus: Bus.Interface,
   input: { file: string; event: "add" | "change" | "unlink" },
 ) {
   if (input.event === "unlink") return
@@ -98,7 +99,7 @@ const evaluateOne = Effect.fn("LivingWatcher.evaluateOne")(function* (
   }
 })
 
-export const layer: Layer.Layer<Service, never, Bus.Service | AppFileSystem.Service> = Layer.effect(
+export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
@@ -144,6 +145,10 @@ export const layer: Layer.Layer<Service, never, Bus.Service | AppFileSystem.Serv
       rules: Effect.fn("LivingWatcher.rules")(function* () {
         const s = yield* InstanceState.get(state)
         return s.rules
+      }),
+      getRule: Effect.fn("LivingWatcher.getRule")(function* (name: string) {
+        const s = yield* InstanceState.get(state)
+        return s.rules.find((r) => r.name === name)
       }),
       evaluate: Effect.fn("LivingWatcher.evaluate")(function* (input) {
         const s = yield* InstanceState.get(state)

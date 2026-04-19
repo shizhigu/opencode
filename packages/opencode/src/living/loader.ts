@@ -21,7 +21,7 @@ import { parse, type Rule } from "./rule"
 const log = Log.create({ service: "living.loader" })
 
 export const loadAll = Effect.fn("LivingLoader.loadAll")(function* (deps: {
-  fs: AppFileSystem.Service
+  fs: AppFileSystem.Interface
 }) {
   const dirs = new Set<string>()
   dirs.add(Global.Path.config)

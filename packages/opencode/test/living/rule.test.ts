@@ -28,7 +28,7 @@ The marker is on this line: {{matchedLine}}
 describe("LivingRule.parse", () => {
   test("parses frontmatter + body", () => {
     const rule = parse("/abs/path/optimize-todo.md", SAMPLE)
-    expect(rule.name).toBe("optimize-todo")
+    expect(rule.name as string).toBe("optimize-todo")
     expect(rule.agent).toBe("build")
     expect(rule.speculation).toBe(3)
     expect(rule.timeoutMs).toBe(60000)

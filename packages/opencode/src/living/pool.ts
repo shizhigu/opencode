@@ -103,7 +103,7 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
         // subscribeCallback 内部已 forkScoped,这里只把 unsub 句柄扔掉。
         yield* bus.subscribeCallback(Event.TaskSpawned, (evt) => {
           const props = evt.properties
-          void Queue.offer(queue, {
+          Queue.offerUnsafe(queue, {
             taskID: props.taskID,
             ruleName: props.ruleName,
             agent: props.agent,
@@ -123,7 +123,7 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       }),
       enqueue: Effect.fn("LivingPool.enqueue")(function* (task) {
         const s = yield* InstanceState.get(state)
-        yield* Queue.offer(s.queue, task)
+        Queue.offerUnsafe(s.queue, task)
       }),
       active: Effect.fn("LivingPool.active")(function* () {
         const s = yield* InstanceState.get(state)

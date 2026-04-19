@@ -61,7 +61,7 @@ do something
         const svc = yield* LivingWatcher.Service
         const rules = yield* svc.rules()
         expect(rules).toHaveLength(1)
-        expect(rules[0].name).toBe("demo")
+        expect(rules[0].name as string).toBe("demo")
         expect(rules[0].agent).toBe("build")
       }),
     ),
@@ -277,7 +277,7 @@ do
         yield* svc.reload()
         rules = yield* svc.rules()
         expect(rules).toHaveLength(1)
-        expect(rules[0].name).toBe("added")
+        expect(rules[0].name as string).toBe("added")
       }),
     ),
   )
@@ -312,7 +312,7 @@ do
         const svc = yield* LivingWatcher.Service
         const rules = yield* svc.rules()
         expect(rules).toHaveLength(1)
-        expect(rules[0].name).toBe("good")
+        expect(rules[0].name as string).toBe("good")
       }),
     ),
   )
