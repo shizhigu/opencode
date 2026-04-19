@@ -223,11 +223,21 @@ const SuggestShowCommand = cmd({
 
 const SuggestAcceptCommand = cmd({
   command: "accept <id>",
-  describe: "apply the suggestion's diff to the worktree",
+  describe: "apply the suggestion's diff (default: to current worktree; --branch: to a new git branch)",
   builder: (yargs: Argv) =>
     yargs
       .positional("id", { type: "string", demandOption: true })
-      .option("feedback", { type: "string", describe: "optional note (logged)" }),
+      .option("feedback", { type: "string", describe: "optional note (logged)" })
+      .option("branch", {
+        type: "boolean",
+        default: false,
+        describe: "commit to a new git branch (worktree stays clean) instead of applying to worktree",
+      })
+      .option("branch-prefix", {
+        type: "string",
+        default: "living/",
+        describe: "prefix for the auto-created branch name",
+      }),
   handler: async (args) => {
     await Instance.provide({
       directory: process.cwd(),
@@ -236,11 +246,22 @@ const SuggestAcceptCommand = cmd({
           Effect.gen(function* () {
             const store = yield* LivingSuggestions.Service
             yield* store.init()
-            const result = yield* store.accept(SuggestionID.make(args.id as string), args.feedback as string | undefined)
+            const result = yield* store.accept(SuggestionID.make(args.id as string), {
+              feedback: args.feedback as string | undefined,
+              commitToBranch: args.branch as boolean,
+              branchPrefix: args["branch-prefix"] as string,
+            })
             if (result.applied) {
-              UI.println(`✅ suggestion ${args.id as string} applied to worktree`)
+              if (result.branch) {
+                UI.println(`✅ committed to branch ${result.branch} (${result.commit?.slice(0, 8)})`)
+                UI.println(`   to merge:    git merge ${result.branch}`)
+                UI.println(`   to checkout: git checkout ${result.branch}`)
+                UI.println(`   to discard:  git branch -D ${result.branch}`)
+              } else {
+                UI.println(`✅ suggestion ${args.id as string} applied to worktree`)
+              }
             } else {
-              UI.error(`❌ failed to apply: ${result.error ?? "unknown"}`)
+              UI.error(`❌ failed: ${result.error ?? "unknown"}`)
             }
           }),
         )

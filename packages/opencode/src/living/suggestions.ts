@@ -31,11 +31,37 @@ interface State {
   pending: Map<SuggestionID, PendingSuggestion>
 }
 
+export interface AcceptResult {
+  applied: boolean
+  /** 当 commitToBranch 选项打开时,这是新建的 branch 名(`living/<rule>-<short-id>`) */
+  branch?: string
+  /** 当 commitToBranch 时,这是这次 commit 的 sha */
+  commit?: string
+  error?: string
+}
+
+export interface AcceptOptions {
+  feedback?: string
+  /**
+   * 把 diff commit 到一个新 git branch(默认 false)。
+   * - 创建分支 `living/<rule>-<short-id>`(基于当前 HEAD)
+   * - 在该分支上 commit diff
+   * - 当前 worktree 切回原 HEAD,**不污染用户工作目录**
+   *
+   * 用法:用户随后 `git cherry-pick <commit>` 或 `git merge living/...` 来合并。
+   */
+  commitToBranch?: boolean
+  /** 自定义 branch 前缀(默认 "living/")。 */
+  branchPrefix?: string
+  /** 自定义 commit message(默认根据 rule + verifier 自动生成)。 */
+  commitMessage?: string
+}
+
 export interface Interface {
   readonly init: () => Effect.Effect<void>
   readonly list: () => Effect.Effect<PendingSuggestion[]>
   readonly get: (id: SuggestionID) => Effect.Effect<PendingSuggestion | undefined>
-  readonly accept: (id: SuggestionID, feedback?: string) => Effect.Effect<{ applied: boolean; error?: string }>
+  readonly accept: (id: SuggestionID, opts?: AcceptOptions) => Effect.Effect<AcceptResult>
   readonly reject: (id: SuggestionID, feedback?: string) => Effect.Effect<{ removed: boolean }>
   readonly clear: () => Effect.Effect<void>
 }
@@ -48,11 +74,14 @@ export const layer = Layer.effect(
     const bus = yield* Bus.Service
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
 
-    const applyDiff = Effect.fn("LivingSuggestions.applyDiff")(function* (diff: string) {
-      const proc = ChildProcess.make("git", ["apply", "--whitespace=nowarn", "-"], {
-        cwd: Instance.directory,
+    const runGit = Effect.fn("LivingSuggestions.runGit")(function* (
+      args: string[],
+      opts?: { stdin?: string; cwd?: string },
+    ) {
+      const proc = ChildProcess.make("git", args, {
+        cwd: opts?.cwd ?? Instance.directory,
         extendEnv: true,
-        stdin: Stream.make(new TextEncoder().encode(diff)),
+        stdin: opts?.stdin !== undefined ? Stream.make(new TextEncoder().encode(opts.stdin)) : "ignore",
       })
       const exec = Effect.scoped(
         Effect.gen(function* () {
@@ -74,6 +103,77 @@ export const layer = Layer.effect(
         ),
       )
     })
+
+    const applyDiff = Effect.fn("LivingSuggestions.applyDiff")(function* (diff: string, cwd?: string) {
+      return yield* runGit(["apply", "--whitespace=nowarn", "-"], { stdin: diff, cwd })
+    })
+
+    /**
+     * 把 diff 提交到新 branch:
+     *   1. 拿当前 HEAD sha
+     *   2. git checkout -B <branch> HEAD  → 不动 worktree
+     *   3. git apply --cached <diff>  → 入 index 但不动 worktree
+     *   4. git commit -m <msg>  → 在 branch 上有 commit
+     *   5. git checkout <originalHead>  → worktree 回到原状态
+     *
+     * 这样用户工作目录从头到尾不被动过,branch 上独立有这个 commit 可供 cherry-pick / merge。
+     */
+    const commitToBranch = Effect.fn("LivingSuggestions.commitToBranch")(function* (
+      diff: string,
+      branch: string,
+      message: string,
+    ) {
+      const head = yield* runGit(["rev-parse", "HEAD"])
+      if (head.exit !== 0) return { ok: false as const, error: head.stderr || "no HEAD" }
+      const headSha = head.stdout.trim()
+
+      // 检查 branch 是否已存在
+      const branchCheck = yield* runGit(["rev-parse", "--verify", `refs/heads/${branch}`])
+      if (branchCheck.exit === 0) {
+        return { ok: false as const, error: `branch ${branch} already exists` }
+      }
+
+      // 用 plumbing 命令实现"在 detached state 下创建 commit 然后绑到新 branch":
+      //   1. git apply --cached  把 diff 入 index
+      //   2. git write-tree → tree sha
+      //   3. git commit-tree -p HEAD -m <msg> tree → commit sha
+      //   4. git update-ref refs/heads/<branch> commit
+      //   5. git reset --mixed HEAD  把 index 还原(worktree 没动过)
+      const applyCached = yield* runGit(["apply", "--cached", "--whitespace=nowarn", "-"], { stdin: diff })
+      if (applyCached.exit !== 0) return { ok: false as const, error: applyCached.stderr || "git apply --cached failed" }
+
+      const writeTree = yield* runGit(["write-tree"])
+      if (writeTree.exit !== 0) {
+        yield* runGit(["reset", "--mixed", "HEAD"]) // best-effort cleanup
+        return { ok: false as const, error: writeTree.stderr || "write-tree failed" }
+      }
+      const treeSha = writeTree.stdout.trim()
+
+      const commitTree = yield* runGit(["commit-tree", treeSha, "-p", headSha, "-m", message])
+      if (commitTree.exit !== 0) {
+        yield* runGit(["reset", "--mixed", "HEAD"])
+        return { ok: false as const, error: commitTree.stderr || "commit-tree failed" }
+      }
+      const commitSha = commitTree.stdout.trim()
+
+      const updateRef = yield* runGit(["update-ref", `refs/heads/${branch}`, commitSha])
+      if (updateRef.exit !== 0) {
+        yield* runGit(["reset", "--mixed", "HEAD"])
+        return { ok: false as const, error: updateRef.stderr || "update-ref failed" }
+      }
+
+      // worktree 回到原 HEAD(index 也复位)
+      yield* runGit(["reset", "--mixed", "HEAD"])
+
+      return { ok: true as const, commit: commitSha, branch }
+    })
+
+    const slugify = (s: string) =>
+      s
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 32)
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("LivingSuggestions.state")(function* () {
@@ -109,19 +209,50 @@ export const layer = Layer.effect(
         const s = yield* InstanceState.get(state)
         return s.pending.get(id)
       }),
-      accept: Effect.fn("LivingSuggestions.accept")(function* (id, feedback) {
+      accept: Effect.fn("LivingSuggestions.accept")(function* (id, opts) {
         const s = yield* InstanceState.get(state)
         const sug = s.pending.get(id)
-        if (!sug) return { applied: false, error: "suggestion not found" }
+        if (!sug) return { applied: false, error: "suggestion not found" } satisfies AcceptResult
+
+        if (opts?.commitToBranch) {
+          const prefix = opts.branchPrefix ?? "living/"
+          const shortID = (id as string).split("_").pop()?.slice(0, 8) ?? "x"
+          const taskShort = (sug.taskID as string).split("_").pop()?.slice(0, 6) ?? "t"
+          const branch = `${prefix}${slugify(taskShort)}-${slugify(shortID)}`
+          const message =
+            opts.commitMessage ??
+            [
+              `living: speculative suggestion ${shortID}`,
+              ``,
+              `Source task: ${sug.taskID as string}`,
+              `Source branch: ${sug.branchID as string}`,
+              `Verifiers: ${sug.verifiers.map((v) => `${v.name}=${v.pass ? "pass" : "fail"}`).join(", ") || "none"}`,
+            ].join("\n")
+          const result = yield* commitToBranch(sug.diff, branch, message)
+          if (!result.ok) return { applied: false, error: result.error } satisfies AcceptResult
+          s.pending.delete(id)
+          yield* bus.publish(Event.SuggestionResponded, {
+            suggestionID: id,
+            reply: "accepted" as const,
+            feedback: opts?.feedback,
+          })
+          log.info("suggestion committed to branch", { id, branch: result.branch, commit: result.commit })
+          return { applied: true, branch: result.branch, commit: result.commit } satisfies AcceptResult
+        }
+
         const result = yield* applyDiff(sug.diff)
         if (result.exit !== 0) {
           log.warn("git apply failed", { id, exit: result.exit, stderr: result.stderr })
-          return { applied: false, error: result.stderr || `git apply exit ${result.exit}` }
+          return { applied: false, error: result.stderr || `git apply exit ${result.exit}` } satisfies AcceptResult
         }
         s.pending.delete(id)
-        yield* bus.publish(Event.SuggestionResponded, { suggestionID: id, reply: "accepted" as const, feedback })
+        yield* bus.publish(Event.SuggestionResponded, {
+          suggestionID: id,
+          reply: "accepted" as const,
+          feedback: opts?.feedback,
+        })
         log.info("suggestion accepted + applied", { id })
-        return { applied: true }
+        return { applied: true } satisfies AcceptResult
       }),
       reject: Effect.fn("LivingSuggestions.reject")(function* (id, feedback) {
         const s = yield* InstanceState.get(state)

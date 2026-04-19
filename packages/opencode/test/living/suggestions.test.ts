@@ -98,7 +98,7 @@ describe("LivingSuggestions", () => {
           })
           yield* Effect.sleep("50 millis")
 
-          const result = yield* store.accept(suggestionID)
+          const result = yield* store.accept(suggestionID, undefined)
           expect(result.applied).toBe(true)
 
           const after = yield* Effect.promise(() => fs.readFile(target, "utf8"))
@@ -158,9 +158,105 @@ describe("LivingSuggestions", () => {
           const store = yield* LivingSuggestions.Service
           yield* store.init()
 
-          const result = yield* store.accept(SuggestionID.make("lsug_nonexistent_zzzzzzzzzzzzzzzzz"))
+          const result = yield* store.accept(SuggestionID.make("lsug_nonexistent_zzzzzzzzzzzzzzzzz"), undefined)
           expect(result.applied).toBe(false)
           expect(result.error).toBeDefined()
+        }),
+      { git: true },
+    ),
+  )
+
+  it.live("accept --branch creates a new git branch + commit, leaves worktree clean", () =>
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const store = yield* LivingSuggestions.Service
+          const bus = yield* Bus.Service
+          yield* store.init()
+          yield* Effect.sleep("20 millis")
+
+          const target = path.join(dir, "foo.ts")
+          yield* Effect.promise(async () => {
+            await fs.writeFile(target, "export const x = 1\nexport const y = 2\nexport const z = 3\n", "utf8")
+            const { $ } = await import("bun")
+            await $`git add foo.ts && git commit -q -m "seed"`.cwd(dir)
+          })
+
+          const suggestionID = SuggestionID.ascending()
+          yield* bus.publish(LivingEvent.Event.SuggestionReady, {
+            suggestionID,
+            taskID: TaskID.ascending(),
+            branchID: BranchID.ascending(),
+            diff: SAMPLE_DIFF("foo.ts"),
+            verifiers: [],
+          })
+          yield* Effect.sleep("50 millis")
+
+          const result = yield* store.accept(suggestionID, { commitToBranch: true })
+          expect(result.applied).toBe(true)
+          expect(result.branch).toBeDefined()
+          expect(result.branch!.startsWith("living/")).toBe(true)
+          expect(result.commit).toBeDefined()
+
+          // worktree should be clean (no changes applied)
+          const after = yield* Effect.promise(() => fs.readFile(target, "utf8"))
+          expect(after).toContain("export const x = 1") // unchanged
+          expect(after).not.toContain("export const x = 42")
+
+          // but branch should have the commit
+          const { $ } = yield* Effect.promise(() => import("bun"))
+          const branchContent = yield* Effect.promise(async () => {
+            const out = await $`git show ${result.branch}:foo.ts`.cwd(dir).text()
+            return out
+          })
+          expect(branchContent).toContain("export const x = 42")
+        }),
+      { git: true },
+    ),
+  )
+
+  it.live("accept --branch fails gracefully when branch already exists", () =>
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const store = yield* LivingSuggestions.Service
+          const bus = yield* Bus.Service
+          yield* store.init()
+          yield* Effect.sleep("20 millis")
+
+          const target = path.join(dir, "foo.ts")
+          yield* Effect.promise(async () => {
+            await fs.writeFile(target, "export const x = 1\nexport const y = 2\nexport const z = 3\n", "utf8")
+            const { $ } = await import("bun")
+            await $`git add foo.ts && git commit -q -m "seed"`.cwd(dir)
+          })
+
+          const sid = SuggestionID.ascending()
+          yield* bus.publish(LivingEvent.Event.SuggestionReady, {
+            suggestionID: sid,
+            taskID: TaskID.ascending(),
+            branchID: BranchID.ascending(),
+            diff: SAMPLE_DIFF("foo.ts"),
+            verifiers: [],
+          })
+          yield* Effect.sleep("50 millis")
+
+          const r1 = yield* store.accept(sid, { commitToBranch: true })
+          expect(r1.applied).toBe(true)
+
+          // re-publish same id (won't happen in real flow but exercises branch-exists path)
+          yield* bus.publish(LivingEvent.Event.SuggestionReady, {
+            suggestionID: sid,
+            taskID: TaskID.ascending(),
+            branchID: BranchID.ascending(),
+            diff: SAMPLE_DIFF("foo.ts"),
+            verifiers: [],
+          })
+          yield* Effect.sleep("50 millis")
+
+          const r2 = yield* store.accept(sid, { commitToBranch: true, branchPrefix: "living/" })
+          expect(r2.applied).toBe(false)
+          expect(r2.error).toContain("already exists")
         }),
       { git: true },
     ),
@@ -185,7 +281,7 @@ describe("LivingSuggestions", () => {
           })
           yield* Effect.sleep("50 millis")
 
-          const result = yield* store.accept(suggestionID)
+          const result = yield* store.accept(suggestionID, undefined)
           expect(result.applied).toBe(false)
           expect(result.error).toBeDefined()
           void dir
