@@ -113,6 +113,49 @@ body
     ).toThrow(RuleParseError)
   })
 
+  test("parses verifiers field when present", () => {
+    const rule = parse(
+      "/r.md",
+      `---
+match: { fileGlob: "**/*.py" }
+agent: build
+verifiers:
+  - name: pytest
+    command: ["pytest", "-x"]
+    timeoutMs: 60000
+    required: true
+  - name: ruff
+    command: ["ruff", "check"]
+---
+do something
+`,
+    )
+    expect(rule.verifiers).toBeDefined()
+    expect(rule.verifiers).toHaveLength(2)
+    expect(rule.verifiers![0].name).toBe("pytest")
+    expect(rule.verifiers![0].command).toEqual(["pytest", "-x"])
+    expect(rule.verifiers![0].required).toBe(true)
+    expect(rule.verifiers![1].name).toBe("ruff")
+    expect(rule.verifiers![1].required).toBeUndefined()
+  })
+
+  test("verifier with empty command rejected", () => {
+    expect(() =>
+      parse(
+        "/r.md",
+        `---
+match: { fileGlob: "**/*" }
+agent: build
+verifiers:
+  - name: bad
+    command: []
+---
+body
+`,
+      ),
+    ).toThrow(RuleParseError)
+  })
+
   test("speculation must be 1..8", () => {
     expect(() =>
       parse(

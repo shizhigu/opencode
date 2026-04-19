@@ -24,12 +24,22 @@ export const Match = z.object({
 })
 export type Match = z.infer<typeof Match>
 
+export const VerifierConfig = z.object({
+  name: z.string().min(1),
+  command: z.array(z.string().min(1)).min(1),
+  cwd: z.string().optional(),
+  timeoutMs: z.number().int().positive().optional(),
+  required: z.boolean().optional(),
+})
+export type VerifierConfig = z.infer<typeof VerifierConfig>
+
 export const Frontmatter = z.object({
   match: Match,
   agent: z.string().min(1),
   speculation: z.number().int().min(1).max(8).optional(),
   timeoutMs: z.number().int().positive().optional(),
   debounceMs: z.number().int().nonnegative().optional(),
+  verifiers: z.array(VerifierConfig).optional(),
 })
 export type Frontmatter = z.infer<typeof Frontmatter>
 
@@ -42,6 +52,7 @@ export interface Rule {
   timeoutMs: number
   debounceMs: number
   template: string
+  verifiers?: VerifierConfig[]
 }
 
 export const DEFAULT_SPECULATION = 1
@@ -85,6 +96,7 @@ export function parse(source: string, raw: string): Rule {
     timeoutMs: frontmatter.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     debounceMs: frontmatter.debounceMs ?? DEFAULT_DEBOUNCE_MS,
     template,
+    verifiers: frontmatter.verifiers,
   }
 }
 

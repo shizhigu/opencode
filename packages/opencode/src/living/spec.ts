@@ -47,7 +47,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/LivingSpec") {}
 
-/** 默认 verifier preset:typecheck → lint → test。可在 .opencode/living/<rule>.md 单独配,后续扩展。 */
+/** 默认 verifier preset:typecheck → test。可在 .opencode/living/<rule>.md 的 frontmatter `verifiers` 字段覆盖。 */
 function defaultVerifiers(cwd: string): VerifierSpec[] {
   return [
     {
@@ -63,6 +63,23 @@ function defaultVerifiers(cwd: string): VerifierSpec[] {
       timeoutMs: 120_000,
     },
   ]
+}
+
+function verifiersFor(rule: Rule, cwd: string): { specs: VerifierSpec[]; required: string[] } {
+  if (!rule.verifiers || rule.verifiers.length === 0) {
+    const specs = defaultVerifiers(cwd)
+    return { specs, required: specs.map((s) => s.name) }
+  }
+  const specs = rule.verifiers.map((v) => ({
+    name: v.name,
+    command: v.command,
+    cwd: v.cwd ?? cwd,
+    timeoutMs: v.timeoutMs,
+  }))
+  // required = verifiers explicitly marked required, OR if none marked, all of them
+  const explicit = rule.verifiers.filter((v) => v.required).map((v) => v.name)
+  const required = explicit.length > 0 ? explicit : specs.map((s) => s.name)
+  return { specs, required }
 }
 
 export const layer: Layer.Layer<
@@ -171,7 +188,8 @@ export const layer: Layer.Layer<
       }
 
       // 4. 跑 verifier
-      const verifiers = yield* verifier.run(defaultVerifiers(process.cwd()))
+      const { specs } = verifiersFor(input.rule, process.cwd())
+      const verifiers = yield* verifier.run(specs)
       void fsys
 
       const allPass = verifiers.length > 0 && verifiers.every((v) => v.pass)
@@ -240,10 +258,11 @@ export const layer: Layer.Layer<
         }
       }
 
-      // 5. arbitrate
+      // 5. arbitrate(rule.verifiers 决定 required;默认 typecheck+test)
+      const { required } = verifiersFor(rule, process.cwd())
       const arbitration = arbitrate(
         results.map((r) => r.score),
-        { requiredVerifiers: ["typecheck", "test"] },
+        { requiredVerifiers: required },
       )
 
       if (!arbitration.winner) {

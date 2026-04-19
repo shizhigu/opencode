@@ -17,6 +17,8 @@ import { UI } from "../ui"
 import { Instance } from "@/project/instance"
 import { LivingWatcher } from "@/living/watcher"
 import { LivingSpec } from "@/living/spec"
+import { LivingSuggestions } from "@/living/suggestions"
+import { FileWatcher } from "@/file/watcher"
 import { TaskID, RuleName, BranchID, SuggestionID } from "@/living/schema"
 import { LivingEvent } from "@/living/event"
 import { Bus } from "@/bus"
@@ -160,6 +162,169 @@ const attachLogger = Effect.gen(function* () {
   })
 })
 
+const SuggestListCommand = cmd({
+  command: "list",
+  describe: "list pending suggestions",
+  handler: async () => {
+    await Instance.provide({
+      directory: process.cwd(),
+      fn: async () => {
+        await AppRuntime.runPromise(
+          Effect.gen(function* () {
+            const store = yield* LivingSuggestions.Service
+            yield* store.init()
+            const all = yield* store.list()
+            if (all.length === 0) {
+              UI.println("no pending suggestions.")
+              return
+            }
+            for (const s of all) {
+              process.stdout.write(`${s.id as string}` + EOL)
+              process.stdout.write(`  task:     ${s.taskID as string}` + EOL)
+              process.stdout.write(`  branch:   ${s.branchID as string}` + EOL)
+              process.stdout.write(`  age:      ${Math.round((Date.now() - s.createdAt) / 1000)}s` + EOL)
+              process.stdout.write(`  diff:     ${s.diff.split("\n").length} lines` + EOL)
+              process.stdout.write(
+                `  verifiers: ${s.verifiers.map((v) => `${v.name}=${v.pass ? "pass" : "fail"}`).join(", ")}` + EOL,
+              )
+              process.stdout.write(EOL)
+            }
+          }),
+        )
+      },
+    })
+  },
+})
+
+const SuggestShowCommand = cmd({
+  command: "show <id>",
+  describe: "show full diff for suggestion <id>",
+  builder: (yargs: Argv) => yargs.positional("id", { type: "string", demandOption: true }),
+  handler: async (args) => {
+    await Instance.provide({
+      directory: process.cwd(),
+      fn: async () => {
+        await AppRuntime.runPromise(
+          Effect.gen(function* () {
+            const store = yield* LivingSuggestions.Service
+            yield* store.init()
+            const s = yield* store.get(SuggestionID.make(args.id as string))
+            if (!s) {
+              UI.error(`suggestion "${args.id as string}" not found`)
+              return
+            }
+            process.stdout.write(s.diff + EOL)
+          }),
+        )
+      },
+    })
+  },
+})
+
+const SuggestAcceptCommand = cmd({
+  command: "accept <id>",
+  describe: "apply the suggestion's diff to the worktree",
+  builder: (yargs: Argv) =>
+    yargs
+      .positional("id", { type: "string", demandOption: true })
+      .option("feedback", { type: "string", describe: "optional note (logged)" }),
+  handler: async (args) => {
+    await Instance.provide({
+      directory: process.cwd(),
+      fn: async () => {
+        await AppRuntime.runPromise(
+          Effect.gen(function* () {
+            const store = yield* LivingSuggestions.Service
+            yield* store.init()
+            const result = yield* store.accept(SuggestionID.make(args.id as string), args.feedback as string | undefined)
+            if (result.applied) {
+              UI.println(`✅ suggestion ${args.id as string} applied to worktree`)
+            } else {
+              UI.error(`❌ failed to apply: ${result.error ?? "unknown"}`)
+            }
+          }),
+        )
+      },
+    })
+  },
+})
+
+const SuggestRejectCommand = cmd({
+  command: "reject <id>",
+  describe: "discard a suggestion (and optionally record feedback)",
+  builder: (yargs: Argv) =>
+    yargs
+      .positional("id", { type: "string", demandOption: true })
+      .option("feedback", { type: "string", describe: "why you're rejecting (logged)" }),
+  handler: async (args) => {
+    await Instance.provide({
+      directory: process.cwd(),
+      fn: async () => {
+        await AppRuntime.runPromise(
+          Effect.gen(function* () {
+            const store = yield* LivingSuggestions.Service
+            yield* store.init()
+            const result = yield* store.reject(SuggestionID.make(args.id as string), args.feedback as string | undefined)
+            if (result.removed) {
+              UI.println(`suggestion ${args.id as string} rejected`)
+            } else {
+              UI.error(`suggestion "${args.id as string}" not found`)
+            }
+          }),
+        )
+      },
+    })
+  },
+})
+
+const SuggestCommand = cmd({
+  command: "suggest",
+  describe: "manage pending suggestions",
+  builder: (yargs: Argv) =>
+    yargs
+      .command(SuggestListCommand)
+      .command(SuggestShowCommand)
+      .command(SuggestAcceptCommand)
+      .command(SuggestRejectCommand)
+      .demandCommand(1)
+      .strict() as never,
+  handler: () => {},
+})
+
+const WatchCommand = cmd({
+  command: "watch",
+  describe: "arm file watcher; auto-trigger rules on file changes (Ctrl+C to stop)",
+  handler: async () => {
+    await Instance.provide({
+      directory: process.cwd(),
+      fn: async () => {
+        await AppRuntime.runPromise(
+          Effect.gen(function* () {
+            // Ensure all the moving pieces are alive in this CLI session
+            const watcher = yield* LivingWatcher.Service
+            const fileWatcher = yield* FileWatcher.Service
+            const spec = yield* LivingSpec.Service
+            const suggestions = yield* LivingSuggestions.Service
+            yield* fileWatcher.init()
+            yield* watcher.init()
+            yield* spec.init()
+            yield* suggestions.init()
+
+            yield* attachLogger
+            const rules = yield* watcher.rules()
+            UI.println(
+              `[living] watching ${rules.length} rule(s): ${rules
+                .map((r) => r.name as string)
+                .join(", ")}. Ctrl+C to stop.`,
+            )
+            yield* Effect.never
+          }),
+        )
+      },
+    })
+  },
+})
+
 export const LivingCommand = cmd({
   command: "living",
   describe: "Living Spec — continuous + speculative agent system",
@@ -168,6 +333,8 @@ export const LivingCommand = cmd({
       .command(RulesCommand)
       .command(TriggerCommand)
       .command(RunCommand)
+      .command(SuggestCommand)
+      .command(WatchCommand)
       .demandCommand(1)
       .strict() as never,
   handler: () => {},

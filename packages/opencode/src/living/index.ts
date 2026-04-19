@@ -20,11 +20,13 @@ import { LivingWatcher } from "./watcher"
 import { LivingPool } from "./pool"
 import { LivingSpec } from "./spec"
 import { LivingVerifier } from "./verifier"
+import { LivingSuggestions } from "./suggestions"
 
 export { LivingWatcher } from "./watcher"
 export { LivingPool } from "./pool"
 export { LivingSpec } from "./spec"
 export { LivingVerifier } from "./verifier"
+export { LivingSuggestions } from "./suggestions"
 export { LivingArbiter } from "./arbiter"
 export { LivingRule } from "./rule"
 export { LivingLoader } from "./loader"
@@ -35,4 +37,5 @@ export const defaultLayer = Layer.mergeAll(
   LivingPool.defaultLayer,
   LivingSpec.defaultLayer,
   LivingVerifier.defaultLayer,
+  LivingSuggestions.defaultLayer,
 )
