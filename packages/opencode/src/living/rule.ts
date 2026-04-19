@@ -36,6 +36,11 @@ export type VerifierConfig = z.infer<typeof VerifierConfig>
 export const Frontmatter = z.object({
   match: Match,
   agent: z.string().min(1),
+  /**
+   * 可选:覆盖 agent 的默认 model。格式 "providerID/modelID",如 "openai/gpt-5.2-codex"。
+   * 不写就用 agent 的默认 model(继承用户 default)。
+   */
+  model: z.string().optional(),
   speculation: z.number().int().min(1).max(8).optional(),
   timeoutMs: z.number().int().positive().optional(),
   debounceMs: z.number().int().nonnegative().optional(),
@@ -47,6 +52,7 @@ export interface Rule {
   name: RuleName
   source: string
   agent: string
+  model?: string
   match: Match
   speculation: number
   timeoutMs: number
@@ -93,6 +99,7 @@ export function parse(source: string, raw: string): Rule {
     agent: frontmatter.agent,
     match: frontmatter.match,
     speculation: frontmatter.speculation ?? DEFAULT_SPECULATION,
+    model: frontmatter.model,
     timeoutMs: frontmatter.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     debounceMs: frontmatter.debounceMs ?? DEFAULT_DEBOUNCE_MS,
     template,

@@ -121,20 +121,29 @@ export const layer: Layer.Layer<
         index: input.index,
       })
 
-      // 1. 创建 child session
+      // 1. 创建 child session — Living 是后台模式,所有权限自动 allow(没有 UI 等用户应答)。
+      // 这意味着 user 必须信任他们配的 rule + agent。安全模型上等价于"用户主动跑 living 命令"。
       const child = yield* sessions
         .create({
           title: `[living] ${input.rule.name} #${input.index + 1}`,
+          permission: [{ permission: "*", pattern: "*", action: "allow" as const }],
         })
         .pipe(Effect.orDie)
       log.info("created branch session", { taskID, branchID: input.branchID, sessionID: child.id })
 
       // 2. 发 prompt 让 LLM 改代码
+      const model = input.rule.model
+        ? (() => {
+            const [providerID, ...rest] = input.rule.model!.split("/")
+            return { providerID: providerID as never, modelID: rest.join("/") as never }
+          })()
+        : undefined
       const promptResult = yield* sessionPrompt
         .prompt({
           sessionID: child.id,
           messageID: MessageID.ascending(),
           agent: input.rule.agent,
+          model,
           parts: [{ type: "text" as const, text: input.taskPrompt }],
         })
         .pipe(
@@ -163,10 +172,11 @@ export const layer: Layer.Layer<
         return score
       }
 
-      // 3. 拿 branch snapshot + diff
-      const branchPoint = yield* snap.track().pipe(Effect.catch(() => Effect.succeed(undefined)))
-      const diff = branchPoint
-        ? yield* snap.diff(branchPoint).pipe(Effect.catch(() => Effect.succeed("")))
+      // 3. 拿 branch 当前状态的 diff(相对于 forkPoint)。
+      // 注意:snap.diff(hash) = git diff --cached <hash>,所以要和 forkPoint 比才看得到 LLM 的改动。
+      // 跟 branchPoint 比是空 diff(当前状态 vs 自己)。
+      const diff = input.forkPoint
+        ? yield* snap.diff(input.forkPoint).pipe(Effect.catch(() => Effect.succeed("")))
         : ""
 
       if (!diff || diff.trim().length === 0) {

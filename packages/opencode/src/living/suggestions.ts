@@ -104,8 +104,15 @@ export const layer = Layer.effect(
       )
     })
 
+    /**
+     * git apply 严格要求每行(包括最后一行)都以 \n 结尾。
+     * Snapshot.diff 偶尔会返回没有 trailing newline 的 patch(尤其是源文件本身没有)。
+     * 强制补一个 \n。
+     */
+    const ensureTrailingNewline = (s: string) => (s.endsWith("\n") ? s : s + "\n")
+
     const applyDiff = Effect.fn("LivingSuggestions.applyDiff")(function* (diff: string, cwd?: string) {
-      return yield* runGit(["apply", "--whitespace=nowarn", "-"], { stdin: diff, cwd })
+      return yield* runGit(["apply", "--whitespace=nowarn", "-"], { stdin: ensureTrailingNewline(diff), cwd })
     })
 
     /**
@@ -139,7 +146,9 @@ export const layer = Layer.effect(
       //   3. git commit-tree -p HEAD -m <msg> tree → commit sha
       //   4. git update-ref refs/heads/<branch> commit
       //   5. git reset --mixed HEAD  把 index 还原(worktree 没动过)
-      const applyCached = yield* runGit(["apply", "--cached", "--whitespace=nowarn", "-"], { stdin: diff })
+      const applyCached = yield* runGit(["apply", "--cached", "--whitespace=nowarn", "-"], {
+        stdin: ensureTrailingNewline(diff),
+      })
       if (applyCached.exit !== 0) return { ok: false as const, error: applyCached.stderr || "git apply --cached failed" }
 
       const writeTree = yield* runGit(["write-tree"])

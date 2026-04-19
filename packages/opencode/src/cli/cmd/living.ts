@@ -29,7 +29,7 @@ const RulesCommand = cmd({
   describe: "list living rules discovered in .opencode/living/*.md",
   handler: async () => {
     await Instance.provide({
-      directory: process.cwd(),
+      directory: process.env.OC_TARGET_DIR || process.cwd(),
       fn: async () => {
         await AppRuntime.runPromise(
           Effect.gen(function* () {
@@ -71,9 +71,9 @@ const TriggerCommand = cmd({
         default: "change" as const,
       }),
   handler: async (args) => {
-    const file = path.resolve(process.cwd(), args.file as string)
+    const file = path.resolve(process.env.OC_TARGET_DIR || process.cwd(), args.file as string)
     await Instance.provide({
-      directory: process.cwd(),
+      directory: process.env.OC_TARGET_DIR || process.cwd(),
       fn: async () => {
         await AppRuntime.runPromise(
           Effect.gen(function* () {
@@ -96,16 +96,26 @@ const RunCommand = cmd({
     yargs
       .positional("rule", { type: "string", demandOption: true })
       .positional("file", { type: "string", demandOption: true })
-      .option("speculation", { type: "number", describe: "override rule.speculation" }),
+      .option("speculation", { type: "number", describe: "override rule.speculation" })
+      .option("accept", {
+        type: "string",
+        choices: ["worktree", "branch"] as const,
+        describe: "auto-accept the winning suggestion in this same process (worktree=git apply, branch=new git branch)",
+      }),
   handler: async (args) => {
-    const file = path.resolve(process.cwd(), args.file as string)
+    const dir = process.env.OC_TARGET_DIR || process.cwd()
+    const file = path.resolve(dir, args.file as string)
+    UI.println(`[living] working dir: ${dir}`)
+    UI.println(`[living] target file: ${file}`)
     await Instance.provide({
-      directory: process.cwd(),
+      directory: dir,
       fn: async () => {
         await AppRuntime.runPromise(
           Effect.gen(function* () {
             const watcher = yield* LivingWatcher.Service
             const spec = yield* LivingSpec.Service
+            const suggestions = yield* LivingSuggestions.Service
+            yield* suggestions.init() // arm subscriber so SuggestionReady gets recorded
             const rule = yield* watcher.getRule(args.rule as string)
             if (!rule) {
               UI.error(`rule "${args.rule as string}" not found. run \`opencode living rules\` to list available.`)
@@ -121,6 +131,31 @@ const RunCommand = cmd({
               speculation: (args.speculation as number | undefined) ?? rule.speculation,
             })
             yield* Effect.sleep("300 millis")
+
+            // optional auto-accept(让 demo 一个 process 跑完整的 propose → accept 闭环)
+            if (args.accept) {
+              const list = yield* suggestions.list()
+              if (list.length === 0) {
+                UI.println(`[living] no suggestion produced — nothing to accept`)
+                return
+              }
+              const head = list[0]
+              UI.println(
+                `[living] auto-accepting ${head.id as string} as ${args.accept} (top suggestion of ${list.length})`,
+              )
+              const result = yield* suggestions.accept(head.id, {
+                commitToBranch: args.accept === "branch",
+              })
+              if (result.applied) {
+                if (result.branch) {
+                  UI.println(`✅ committed to branch ${result.branch} (${result.commit?.slice(0, 8)})`)
+                } else {
+                  UI.println(`✅ applied to worktree`)
+                }
+              } else {
+                UI.error(`❌ accept failed: ${result.error}`)
+              }
+            }
           }),
         )
       },
@@ -167,7 +202,7 @@ const SuggestListCommand = cmd({
   describe: "list pending suggestions",
   handler: async () => {
     await Instance.provide({
-      directory: process.cwd(),
+      directory: process.env.OC_TARGET_DIR || process.cwd(),
       fn: async () => {
         await AppRuntime.runPromise(
           Effect.gen(function* () {
@@ -202,7 +237,7 @@ const SuggestShowCommand = cmd({
   builder: (yargs: Argv) => yargs.positional("id", { type: "string", demandOption: true }),
   handler: async (args) => {
     await Instance.provide({
-      directory: process.cwd(),
+      directory: process.env.OC_TARGET_DIR || process.cwd(),
       fn: async () => {
         await AppRuntime.runPromise(
           Effect.gen(function* () {
@@ -240,7 +275,7 @@ const SuggestAcceptCommand = cmd({
       }),
   handler: async (args) => {
     await Instance.provide({
-      directory: process.cwd(),
+      directory: process.env.OC_TARGET_DIR || process.cwd(),
       fn: async () => {
         await AppRuntime.runPromise(
           Effect.gen(function* () {
@@ -279,7 +314,7 @@ const SuggestRejectCommand = cmd({
       .option("feedback", { type: "string", describe: "why you're rejecting (logged)" }),
   handler: async (args) => {
     await Instance.provide({
-      directory: process.cwd(),
+      directory: process.env.OC_TARGET_DIR || process.cwd(),
       fn: async () => {
         await AppRuntime.runPromise(
           Effect.gen(function* () {
@@ -317,7 +352,7 @@ const WatchCommand = cmd({
   describe: "arm file watcher; auto-trigger rules on file changes (Ctrl+C to stop)",
   handler: async () => {
     await Instance.provide({
-      directory: process.cwd(),
+      directory: process.env.OC_TARGET_DIR || process.cwd(),
       fn: async () => {
         await AppRuntime.runPromise(
           Effect.gen(function* () {
