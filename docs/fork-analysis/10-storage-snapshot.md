@@ -4,22 +4,23 @@
 
 ## 1. SQLite + Drizzle 全 schema
 
-| 表 | 主键 | 关键字段 | 关系 | 说明 |
-|---|---|---|---|---|
-| **project** | id (ProjectID) | worktree, vcs, name, icon_url, icon_color, time_initialized, sandboxes(JSON), commands(JSON) | — | VCS 项目根 |
-| **session** | id (SessionID) | project_id (FK→project, cascade), workspace_id, parent_id (FK→session), slug, directory, title, version, share_url, summary_*, **revert** (JSON), **permission** (JSON) | project, parent_session | 一次会话(可 fork、可压缩、可分享) |
-| **message** | id (MessageID) | session_id (FK), data (JSON: MessageV2.Info) | session cascade | 一条消息(壳) |
-| **part** | id (PartID) | message_id (FK), session_id, data (JSON: MessageV2.Part) | message cascade | 消息原子单元(text/tool/reasoning/file/...) |
-| **todo** | (session_id, position) 复合 | content, status, priority | session cascade | TodoWrite 列表 |
-| **session_entry** | id | session_id, type ("user"\|"assistant"\|"synthetic"\|"compaction"), data (JSON) | session | **v2 event-sourcing 表**(待用) |
-| **session_share** | session_id (PK) | id, secret, url | 1:1 | 分享元数据 |
-| **permission** | project_id (PK) | data (JSON: Permission.Ruleset) | 1:1 | 项目级累积的 always-allow/deny |
-| **event_sequence** | aggregate_id (PK) | seq | — | sync 用聚合根序列号 |
-| **event** | id | aggregate_id (FK), seq, type, data (JSON) | aggregate cascade | sync 事件日志(可 replay) |
+| 表                 | 主键                        | 关键字段                                                                                                                                                                 | 关系                    | 说明                                       |
+| ------------------ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- | ------------------------------------------ |
+| **project**        | id (ProjectID)              | worktree, vcs, name, icon_url, icon_color, time_initialized, sandboxes(JSON), commands(JSON)                                                                             | —                       | VCS 项目根                                 |
+| **session**        | id (SessionID)              | project*id (FK→project, cascade), workspace_id, parent_id (FK→session), slug, directory, title, version, share_url, summary*\*, **revert** (JSON), **permission** (JSON) | project, parent_session | 一次会话(可 fork、可压缩、可分享)          |
+| **message**        | id (MessageID)              | session_id (FK), data (JSON: MessageV2.Info)                                                                                                                             | session cascade         | 一条消息(壳)                               |
+| **part**           | id (PartID)                 | message_id (FK), session_id, data (JSON: MessageV2.Part)                                                                                                                 | message cascade         | 消息原子单元(text/tool/reasoning/file/...) |
+| **todo**           | (session_id, position) 复合 | content, status, priority                                                                                                                                                | session cascade         | TodoWrite 列表                             |
+| **session_entry**  | id                          | session_id, type ("user"\|"assistant"\|"synthetic"\|"compaction"), data (JSON)                                                                                           | session                 | **v2 event-sourcing 表**(待用)             |
+| **session_share**  | session_id (PK)             | id, secret, url                                                                                                                                                          | 1:1                     | 分享元数据                                 |
+| **permission**     | project_id (PK)             | data (JSON: Permission.Ruleset)                                                                                                                                          | 1:1                     | 项目级累积的 always-allow/deny             |
+| **event_sequence** | aggregate_id (PK)           | seq                                                                                                                                                                      | —                       | sync 用聚合根序列号                        |
+| **event**          | id                          | aggregate_id (FK), seq, type, data (JSON)                                                                                                                                | aggregate cascade       | sync 事件日志(可 replay)                   |
 
 所有表统一时间字段:`time_created`(默认 `Date.now()`)、`time_updated`(onUpdate 触发)。session 还有 `time_compacting`、`time_archived`。
 
 Drizzle 配置(`storage/db.ts:89-94`):
+
 ```sql
 PRAGMA journal_mode  = WAL;          -- 多 reader + 1 writer
 PRAGMA synchronous   = NORMAL;       -- 性能/安全平衡
@@ -33,6 +34,7 @@ PRAGMA foreign_keys  = ON;           -- 完整 FK
 `storage/json-migration.ts:73-406`:从 `Global.Path.data/storage/{project,session,message,part,todo,permission,session_share}/*.json` 整体搬到 SQLite。
 
 **做的事**:
+
 - 全局 `glob` 一次性扫所有 JSON,构建 `projectIds/sessionIds/messageSessions` 索引
 - 4 并发读 + 1000 条/事务批量插
 - 顺序:project → session → message → part → todo → permission → session_share
@@ -48,6 +50,7 @@ PRAGMA foreign_keys  = ON;           -- 完整 FK
 ## 3. Snapshot:git-bare per-instance
 
 `snapshot/index.ts`(778 行)。每个 instance 一个 bare git repo:
+
 ```
 $Global.Path.data/snapshot/{project.id}/{Hash.fast(worktree)}/.git/
                                                               ├── HEAD
@@ -77,6 +80,7 @@ interface Snapshot.Interface {
 ### 3.2 track() 的内部巧思
 
 `snapshot/index.ts:293-316` 大致:
+
 1. `git diff-files --name-only -z` + `git ls-files --others --exclude-standard -z`(并发) 拿到所有变化的 + 未追踪文件
 2. `git check-ignore --no-index --stdin -z` 应用源 repo 的 `.gitignore`(因为我们的 bare repo 不会自动用源 ignore)
 3. **新被 ignored 的文件主动 `rm --cached`** 清出索引(防止之前不 ignore 时塞进的旧 blob 残留)
@@ -113,6 +117,7 @@ git gc --prune=7.days       // 7 天未引用对象删
 ## 4. Share(`share/share-next.ts` 373 行)
 
 向 opencode.ai 同步 session 内容。流程:
+
 ```
 create(sessionID):
   └─ POST https://opencode.ai/api/{shares|share}
@@ -132,6 +137,7 @@ session.unshare:
 ```
 
 数据形态:
+
 - `SDK.Session` / `SDK.Message` / `SDK.Part` / `SDK.SnapshotFileDiff[]` / `SDK.Model[]`
 - 全部经 zod schema 校验
 
@@ -147,10 +153,10 @@ session.unshare:
 
 ```ts
 type Event = {
-  id: string                     // EventID.ascending() (ULID 时间序)
-  seq: number                    // aggregate 内自增
-  aggregateID: string            // sessionID / projectID / etc.
-  data: Record<string, unknown>  // 业务数据
+  id: string // EventID.ascending() (ULID 时间序)
+  seq: number // aggregate 内自增
+  aggregateID: string // sessionID / projectID / etc.
+  data: Record<string, unknown> // 业务数据
 }
 ```
 
@@ -196,6 +202,7 @@ publish(def, properties):
 ```
 
 订阅:
+
 - `Bus.subscribe(def)` → `Stream<Payload>`(typed)
 - `Bus.subscribeCallback(def, fn)`
 - `Bus.subscribeAll()` / `subscribeAllCallback()`
@@ -211,6 +218,7 @@ publish(def, properties):
   "default": "./src/storage/db.bun.ts"
 }
 ```
+
 - bun:用 `bun:sqlite`(原生 binding,极快)
 - node:用 `better-sqlite3`(npm 包)
 
@@ -218,18 +226,18 @@ publish(def, properties):
 
 ## 🔍 关键文件索引
 
-| 文件 | 作用 |
-|---|---|
-| `storage/db.bun.ts` / `db.node.ts` / `index.ts` | DB 客户端 + tx |
-| `storage/json-migration.ts` | 旧 JSON → SQLite |
-| `session/session.sql.ts` | session/message/part/todo schema |
-| `session/revert.ts` | 回滚 + 撤销回滚 |
-| `project/project.sql.ts` | project schema |
-| `share/share.sql.ts`、`share-next.ts`、`share/session.ts` | 分享 |
-| `permission/index.ts` 中 `PermissionTable` | 项目级权限 |
-| `sync/index.ts`、`sync/event.sql.ts`、`sync/schema.ts`、`sync/README.md` | 事件 sourcing 基建 |
-| `snapshot/index.ts` | git-bare snapshot |
-| `bus/index.ts` + `bus/global.ts` + `bus/bus-event.ts` | 内部事件总线 |
+| 文件                                                                     | 作用                             |
+| ------------------------------------------------------------------------ | -------------------------------- |
+| `storage/db.bun.ts` / `db.node.ts` / `index.ts`                          | DB 客户端 + tx                   |
+| `storage/json-migration.ts`                                              | 旧 JSON → SQLite                 |
+| `session/session.sql.ts`                                                 | session/message/part/todo schema |
+| `session/revert.ts`                                                      | 回滚 + 撤销回滚                  |
+| `project/project.sql.ts`                                                 | project schema                   |
+| `share/share.sql.ts`、`share-next.ts`、`share/session.ts`                | 分享                             |
+| `permission/index.ts` 中 `PermissionTable`                               | 项目级权限                       |
+| `sync/index.ts`、`sync/event.sql.ts`、`sync/schema.ts`、`sync/README.md` | 事件 sourcing 基建               |
+| `snapshot/index.ts`                                                      | git-bare snapshot                |
+| `bus/index.ts` + `bus/global.ts` + `bus/bus-event.ts`                    | 内部事件总线                     |
 
 ## 🧠 本节难点
 

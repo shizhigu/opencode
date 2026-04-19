@@ -17,9 +17,7 @@ import { LivingSuggestions } from "../../src/living/suggestions"
 import { LivingEvent } from "../../src/living/event"
 import { TaskID, BranchID, SuggestionID } from "../../src/living/schema"
 
-const livingConfigLayer = ConfigProvider.layer(
-  ConfigProvider.fromUnknown({ OPENCODE_EXPERIMENTAL_LIVING: "true" }),
-)
+const livingConfigLayer = ConfigProvider.layer(ConfigProvider.fromUnknown({ OPENCODE_EXPERIMENTAL_LIVING: "true" }))
 
 const layer = LivingSuggestions.layer.pipe(
   Layer.provideMerge(Bus.layer),

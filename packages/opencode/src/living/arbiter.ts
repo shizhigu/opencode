@@ -32,10 +32,7 @@ export interface ArbitrationResult {
 const STATUS_REJECT_MSG = (s: string) => `branch status is "${s}", not "completed"`
 const FAIL_MSG = (name: string) => `verifier "${name}" failed`
 
-export function arbitrate(
-  branches: BranchScore[],
-  options: { requiredVerifiers?: string[] } = {},
-): ArbitrationResult {
+export function arbitrate(branches: BranchScore[], options: { requiredVerifiers?: string[] } = {}): ArbitrationResult {
   const required = new Set(options.requiredVerifiers ?? [])
   const rejected: ArbitrationResult["rejected"] = []
   const eligible: BranchScore[] = []

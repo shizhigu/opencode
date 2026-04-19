@@ -7072,6 +7072,558 @@
         ]
       }
     },
+    "/living/rules": {
+      "get": {
+        "operationId": "living.rules.list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "directory",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "summary": "List Living rules",
+        "responses": {
+          "200": {
+            "description": "Discovered Living rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "agent": {
+                        "type": "string"
+                      },
+                      "match": {
+                        "type": "object",
+                        "properties": {
+                          "fileGlob": {
+                            "type": "string"
+                          },
+                          "contentIncludes": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["fileGlob"]
+                      },
+                      "speculation": {
+                        "type": "number"
+                      },
+                      "timeoutMs": {
+                        "type": "number"
+                      },
+                      "debounceMs": {
+                        "type": "number"
+                      },
+                      "template": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "source",
+                      "agent",
+                      "match",
+                      "speculation",
+                      "timeoutMs",
+                      "debounceMs",
+                      "template"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@opencode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.living.rules.list({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/living/suggestions": {
+      "get": {
+        "operationId": "living.suggestions.list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "directory",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "summary": "List pending Living suggestions",
+        "responses": {
+          "200": {
+            "description": "Pending suggestions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "taskID": {
+                        "type": "string"
+                      },
+                      "branchID": {
+                        "type": "string"
+                      },
+                      "diff": {
+                        "type": "string"
+                      },
+                      "verifiers": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "pass": {
+                              "type": "boolean"
+                            },
+                            "metric": {
+                              "type": "number"
+                            },
+                            "log": {
+                              "type": "string"
+                            },
+                            "durationMs": {
+                              "type": "number"
+                            }
+                          },
+                          "required": ["name", "pass", "log", "durationMs"]
+                        }
+                      },
+                      "createdAt": {
+                        "type": "number"
+                      }
+                    },
+                    "required": ["id", "taskID", "branchID", "diff", "verifiers", "createdAt"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@opencode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.living.suggestions.list({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/living/suggestions/{id}": {
+      "get": {
+        "operationId": "living.suggestions.get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "directory",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "summary": "Get a single Living suggestion",
+        "responses": {
+          "200": {
+            "description": "Suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "taskID": {
+                      "type": "string"
+                    },
+                    "branchID": {
+                      "type": "string"
+                    },
+                    "diff": {
+                      "type": "string"
+                    },
+                    "verifiers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "pass": {
+                            "type": "boolean"
+                          },
+                          "metric": {
+                            "type": "number"
+                          },
+                          "log": {
+                            "type": "string"
+                          },
+                          "durationMs": {
+                            "type": "number"
+                          }
+                        },
+                        "required": ["name", "pass", "log", "durationMs"]
+                      }
+                    },
+                    "createdAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["id", "taskID", "branchID", "diff", "verifiers", "createdAt"]
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@opencode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.living.suggestions.get({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/living/suggestions/{id}/accept": {
+      "post": {
+        "operationId": "living.suggestions.accept",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "directory",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "summary": "Accept a Living suggestion (apply diff or commit to branch)",
+        "responses": {
+          "200": {
+            "description": "Result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "applied": {
+                      "type": "boolean"
+                    },
+                    "branch": {
+                      "type": "string"
+                    },
+                    "commit": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["applied"]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "feedback": {
+                    "type": "string"
+                  },
+                  "commitToBranch": {
+                    "type": "boolean"
+                  },
+                  "branchPrefix": {
+                    "type": "string"
+                  },
+                  "commitMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@opencode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.living.suggestions.accept({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/living/suggestions/{id}/reject": {
+      "post": {
+        "operationId": "living.suggestions.reject",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "directory",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "summary": "Reject (discard) a Living suggestion",
+        "responses": {
+          "200": {
+            "description": "Result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "removed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["removed"]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "feedback": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@opencode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.living.suggestions.reject({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/living/trigger": {
+      "post": {
+        "operationId": "living.trigger",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "directory",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "summary": "Manually emit a file-change event for Living",
+        "responses": {
+          "200": {
+            "description": "Triggered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "event": {
+                    "default": "change",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "add"
+                      },
+                      {
+                        "type": "string",
+                        "const": "change"
+                      },
+                      {
+                        "type": "string",
+                        "const": "unlink"
+                      }
+                    ]
+                  }
+                },
+                "required": ["file"]
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@opencode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.living.trigger({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/living/run": {
+      "post": {
+        "operationId": "living.run",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "directory",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "summary": "Run a named rule against a file (bypass matching)",
+        "responses": {
+          "200": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "rule": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "speculation": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8
+                  }
+                },
+                "required": ["rule", "file"]
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@opencode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.living.run({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/instance/dispose": {
       "post": {
         "operationId": "instance.dispose",
@@ -8780,6 +9332,274 @@
               }
             },
             "required": ["id"]
+          }
+        },
+        "required": ["type", "properties"]
+      },
+      "Event.living.task.spawned": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "living.task.spawned"
+          },
+          "properties": {
+            "type": "object",
+            "properties": {
+              "taskID": {
+                "type": "string",
+                "pattern": "^ltsk_.*"
+              },
+              "ruleName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "agent": {
+                "type": "string"
+              },
+              "targetFile": {
+                "type": "string"
+              },
+              "speculation": {
+                "type": "number"
+              }
+            },
+            "required": ["taskID", "ruleName", "agent", "targetFile", "speculation"]
+          }
+        },
+        "required": ["type", "properties"]
+      },
+      "Event.living.branch.started": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "living.branch.started"
+          },
+          "properties": {
+            "type": "object",
+            "properties": {
+              "taskID": {
+                "type": "string",
+                "pattern": "^ltsk_.*"
+              },
+              "branchID": {
+                "type": "string",
+                "pattern": "^lbr_.*"
+              },
+              "index": {
+                "type": "number"
+              },
+              "approach": {
+                "type": "string"
+              }
+            },
+            "required": ["taskID", "branchID", "index"]
+          }
+        },
+        "required": ["type", "properties"]
+      },
+      "Event.living.branch.completed": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "living.branch.completed"
+          },
+          "properties": {
+            "type": "object",
+            "properties": {
+              "taskID": {
+                "type": "string",
+                "pattern": "^ltsk_.*"
+              },
+              "branchID": {
+                "type": "string",
+                "pattern": "^lbr_.*"
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "completed"
+                  },
+                  {
+                    "type": "string",
+                    "const": "failed"
+                  },
+                  {
+                    "type": "string",
+                    "const": "cancelled"
+                  }
+                ]
+              },
+              "diff": {
+                "type": "string"
+              },
+              "verifiers": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "pass": {
+                      "type": "boolean"
+                    },
+                    "metric": {
+                      "type": "number"
+                    },
+                    "log": {
+                      "type": "string"
+                    },
+                    "durationMs": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["name", "pass", "log", "durationMs"]
+                }
+              },
+              "errorMessage": {
+                "type": "string"
+              }
+            },
+            "required": ["taskID", "branchID", "status"]
+          }
+        },
+        "required": ["type", "properties"]
+      },
+      "Event.living.suggestion.ready": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "living.suggestion.ready"
+          },
+          "properties": {
+            "type": "object",
+            "properties": {
+              "taskID": {
+                "type": "string",
+                "pattern": "^ltsk_.*"
+              },
+              "suggestionID": {
+                "type": "string",
+                "pattern": "^lsug_.*"
+              },
+              "branchID": {
+                "type": "string",
+                "pattern": "^lbr_.*"
+              },
+              "diff": {
+                "type": "string"
+              },
+              "verifiers": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "pass": {
+                      "type": "boolean"
+                    },
+                    "metric": {
+                      "type": "number"
+                    },
+                    "log": {
+                      "type": "string"
+                    },
+                    "durationMs": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["name", "pass", "log", "durationMs"]
+                }
+              }
+            },
+            "required": ["taskID", "suggestionID", "branchID", "diff"]
+          }
+        },
+        "required": ["type", "properties"]
+      },
+      "Event.living.suggestion.responded": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "living.suggestion.responded"
+          },
+          "properties": {
+            "type": "object",
+            "properties": {
+              "suggestionID": {
+                "type": "string",
+                "pattern": "^lsug_.*"
+              },
+              "reply": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "accepted"
+                  },
+                  {
+                    "type": "string",
+                    "const": "rejected"
+                  }
+                ]
+              },
+              "feedback": {
+                "type": "string"
+              }
+            },
+            "required": ["suggestionID", "reply"]
+          }
+        },
+        "required": ["type", "properties"]
+      },
+      "Event.living.task.finished": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "living.task.finished"
+          },
+          "properties": {
+            "type": "object",
+            "properties": {
+              "taskID": {
+                "type": "string",
+                "pattern": "^ltsk_.*"
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "completed"
+                  },
+                  {
+                    "type": "string",
+                    "const": "failed"
+                  },
+                  {
+                    "type": "string",
+                    "const": "cancelled"
+                  }
+                ]
+              },
+              "winningBranchID": {
+                "type": "string",
+                "pattern": "^lbr_.*"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": ["taskID", "status"]
           }
         },
         "required": ["type", "properties"]
@@ -10855,6 +11675,24 @@
               },
               {
                 "$ref": "#/components/schemas/Event.pty.deleted"
+              },
+              {
+                "$ref": "#/components/schemas/Event.living.task.spawned"
+              },
+              {
+                "$ref": "#/components/schemas/Event.living.branch.started"
+              },
+              {
+                "$ref": "#/components/schemas/Event.living.branch.completed"
+              },
+              {
+                "$ref": "#/components/schemas/Event.living.suggestion.ready"
+              },
+              {
+                "$ref": "#/components/schemas/Event.living.suggestion.responded"
+              },
+              {
+                "$ref": "#/components/schemas/Event.living.task.finished"
               },
               {
                 "$ref": "#/components/schemas/Event.workspace.ready"
@@ -13087,6 +13925,24 @@
           },
           {
             "$ref": "#/components/schemas/Event.pty.deleted"
+          },
+          {
+            "$ref": "#/components/schemas/Event.living.task.spawned"
+          },
+          {
+            "$ref": "#/components/schemas/Event.living.branch.started"
+          },
+          {
+            "$ref": "#/components/schemas/Event.living.branch.completed"
+          },
+          {
+            "$ref": "#/components/schemas/Event.living.suggestion.ready"
+          },
+          {
+            "$ref": "#/components/schemas/Event.living.suggestion.responded"
+          },
+          {
+            "$ref": "#/components/schemas/Event.living.task.finished"
           },
           {
             "$ref": "#/components/schemas/Event.workspace.ready"

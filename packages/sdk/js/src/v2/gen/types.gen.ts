@@ -506,6 +506,81 @@ export type EventPtyDeleted = {
   }
 }
 
+export type EventLivingTaskSpawned = {
+  type: "living.task.spawned"
+  properties: {
+    taskID: string
+    ruleName: string
+    agent: string
+    targetFile: string
+    speculation: number
+  }
+}
+
+export type EventLivingBranchStarted = {
+  type: "living.branch.started"
+  properties: {
+    taskID: string
+    branchID: string
+    index: number
+    approach?: string
+  }
+}
+
+export type EventLivingBranchCompleted = {
+  type: "living.branch.completed"
+  properties: {
+    taskID: string
+    branchID: string
+    status: "completed" | "failed" | "cancelled"
+    diff?: string
+    verifiers?: Array<{
+      name: string
+      pass: boolean
+      metric?: number
+      log: string
+      durationMs: number
+    }>
+    errorMessage?: string
+  }
+}
+
+export type EventLivingSuggestionReady = {
+  type: "living.suggestion.ready"
+  properties: {
+    taskID: string
+    suggestionID: string
+    branchID: string
+    diff: string
+    verifiers?: Array<{
+      name: string
+      pass: boolean
+      metric?: number
+      log: string
+      durationMs: number
+    }>
+  }
+}
+
+export type EventLivingSuggestionResponded = {
+  type: "living.suggestion.responded"
+  properties: {
+    suggestionID: string
+    reply: "accepted" | "rejected"
+    feedback?: string
+  }
+}
+
+export type EventLivingTaskFinished = {
+  type: "living.task.finished"
+  properties: {
+    taskID: string
+    status: "completed" | "failed" | "cancelled"
+    winningBranchID?: string
+    reason?: string
+  }
+}
+
 export type EventWorkspaceReady = {
   type: "workspace.ready"
   properties: {
@@ -1144,6 +1219,12 @@ export type GlobalEvent = {
     | EventPtyUpdated
     | EventPtyExited
     | EventPtyDeleted
+    | EventLivingTaskSpawned
+    | EventLivingBranchStarted
+    | EventLivingBranchCompleted
+    | EventLivingSuggestionReady
+    | EventLivingSuggestionResponded
+    | EventLivingTaskFinished
     | EventWorkspaceReady
     | EventWorkspaceFailed
     | EventWorkspaceRestore
@@ -2063,6 +2144,12 @@ export type Event =
   | EventPtyUpdated
   | EventPtyExited
   | EventPtyDeleted
+  | EventLivingTaskSpawned
+  | EventLivingBranchStarted
+  | EventLivingBranchCompleted
+  | EventLivingSuggestionReady
+  | EventLivingSuggestionResponded
+  | EventLivingTaskFinished
   | EventWorkspaceReady
   | EventWorkspaceFailed
   | EventWorkspaceRestore
@@ -5305,6 +5392,204 @@ export type TuiControlResponseResponses = {
 }
 
 export type TuiControlResponseResponse = TuiControlResponseResponses[keyof TuiControlResponseResponses]
+
+export type LivingRulesListData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/living/rules"
+}
+
+export type LivingRulesListResponses = {
+  /**
+   * Discovered Living rules
+   */
+  200: Array<{
+    name: string
+    source: string
+    agent: string
+    match: {
+      fileGlob: string
+      contentIncludes?: string
+    }
+    speculation: number
+    timeoutMs: number
+    debounceMs: number
+    template: string
+  }>
+}
+
+export type LivingRulesListResponse = LivingRulesListResponses[keyof LivingRulesListResponses]
+
+export type LivingSuggestionsListData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/living/suggestions"
+}
+
+export type LivingSuggestionsListResponses = {
+  /**
+   * Pending suggestions
+   */
+  200: Array<{
+    id: string
+    taskID: string
+    branchID: string
+    diff: string
+    verifiers: Array<{
+      name: string
+      pass: boolean
+      metric?: number
+      log: string
+      durationMs: number
+    }>
+    createdAt: number
+  }>
+}
+
+export type LivingSuggestionsListResponse = LivingSuggestionsListResponses[keyof LivingSuggestionsListResponses]
+
+export type LivingSuggestionsGetData = {
+  body?: never
+  path: {
+    id: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/living/suggestions/{id}"
+}
+
+export type LivingSuggestionsGetResponses = {
+  /**
+   * Suggestion
+   */
+  200: {
+    id: string
+    taskID: string
+    branchID: string
+    diff: string
+    verifiers: Array<{
+      name: string
+      pass: boolean
+      metric?: number
+      log: string
+      durationMs: number
+    }>
+    createdAt: number
+  }
+}
+
+export type LivingSuggestionsGetResponse = LivingSuggestionsGetResponses[keyof LivingSuggestionsGetResponses]
+
+export type LivingSuggestionsAcceptData = {
+  body?: {
+    feedback?: string
+    commitToBranch?: boolean
+    branchPrefix?: string
+    commitMessage?: string
+  }
+  path: {
+    id: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/living/suggestions/{id}/accept"
+}
+
+export type LivingSuggestionsAcceptResponses = {
+  /**
+   * Result
+   */
+  200: {
+    applied: boolean
+    branch?: string
+    commit?: string
+    error?: string
+  }
+}
+
+export type LivingSuggestionsAcceptResponse = LivingSuggestionsAcceptResponses[keyof LivingSuggestionsAcceptResponses]
+
+export type LivingSuggestionsRejectData = {
+  body?: {
+    feedback?: string
+  }
+  path: {
+    id: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/living/suggestions/{id}/reject"
+}
+
+export type LivingSuggestionsRejectResponses = {
+  /**
+   * Result
+   */
+  200: {
+    removed: boolean
+  }
+}
+
+export type LivingSuggestionsRejectResponse = LivingSuggestionsRejectResponses[keyof LivingSuggestionsRejectResponses]
+
+export type LivingTriggerData = {
+  body?: {
+    file: string
+    event?: "add" | "change" | "unlink"
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/living/trigger"
+}
+
+export type LivingTriggerResponses = {
+  /**
+   * Triggered
+   */
+  200: boolean
+}
+
+export type LivingTriggerResponse = LivingTriggerResponses[keyof LivingTriggerResponses]
+
+export type LivingRunData = {
+  body?: {
+    rule: string
+    file: string
+    speculation?: number
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/living/run"
+}
+
+export type LivingRunResponses = {
+  /**
+   * Started
+   */
+  200: boolean
+}
+
+export type LivingRunResponse = LivingRunResponses[keyof LivingRunResponses]
 
 export type InstanceDisposeData = {
   body?: never

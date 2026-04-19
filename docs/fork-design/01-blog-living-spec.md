@@ -85,6 +85,7 @@ verifiers:
     command: ["bun", "run", "typecheck"]
     required: true
 ---
+
 You are a background optimization agent...
 The user just edited: {{file}}
 Matched line: {{matchedLine}}

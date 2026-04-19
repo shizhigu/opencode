@@ -149,7 +149,8 @@ export const layer = Layer.effect(
       const applyCached = yield* runGit(["apply", "--cached", "--whitespace=nowarn", "-"], {
         stdin: ensureTrailingNewline(diff),
       })
-      if (applyCached.exit !== 0) return { ok: false as const, error: applyCached.stderr || "git apply --cached failed" }
+      if (applyCached.exit !== 0)
+        return { ok: false as const, error: applyCached.stderr || "git apply --cached failed" }
 
       const writeTree = yield* runGit(["write-tree"])
       if (writeTree.exit !== 0) {
@@ -280,6 +281,8 @@ export const layer = Layer.effect(
   }),
 )
 
-export const defaultLayer = Layer.suspend(() => layer.pipe(Layer.provide(Bus.layer), Layer.provide(CrossSpawnSpawner.defaultLayer)))
+export const defaultLayer = Layer.suspend(() =>
+  layer.pipe(Layer.provide(Bus.layer), Layer.provide(CrossSpawnSpawner.defaultLayer)),
+)
 
 export * as LivingSuggestions from "./suggestions"

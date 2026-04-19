@@ -37,6 +37,7 @@ verifiers:
     command: ["bun", "test", "--bail"]
     required: true
 ---
+
 You are a background optimization agent triggered by a TODO marker.
 
 The user just edited: `{{file}}`
@@ -45,16 +46,16 @@ Matched line: {{matchedLine}}
 Rewrite for performance. Keep public API. Verify edits compile.
 ```
 
-| frontmatter 字段 | 必填 | 默认 |
-|---|---|---|
-| `match.fileGlob` | ✅ | — |
-| `match.contentIncludes` | ❌ | undefined |
-| `agent` | ✅ | — |
-| `speculation` | ❌(1..8) | 1 |
-| `timeoutMs` | ❌ | 90000 |
-| `debounceMs` | ❌ | 2000 |
-| `verifiers[]` | ❌ | typecheck + test 默认 preset |
-| `verifiers[].required` | ❌ | 没标 required 时全部 required |
+| frontmatter 字段        | 必填     | 默认                          |
+| ----------------------- | -------- | ----------------------------- |
+| `match.fileGlob`        | ✅       | —                             |
+| `match.contentIncludes` | ❌       | undefined                     |
+| `agent`                 | ✅       | —                             |
+| `speculation`           | ❌(1..8) | 1                             |
+| `timeoutMs`             | ❌       | 90000                         |
+| `debounceMs`            | ❌       | 2000                          |
+| `verifiers[]`           | ❌       | typecheck + test 默认 preset  |
+| `verifiers[].required`  | ❌       | 没标 required 时全部 required |
 
 body 是 prompt 模板,支持 `{{file}}` 和 `{{matchedLine}}` 占位符。
 
@@ -127,6 +128,7 @@ bun test test/living/
 ```
 
 当前 49 个 case,覆盖:
+
 - rule:解析 / 匹配(path-only / content / 双重) / 渲染 / 错误路径 / verifiers 字段
 - arbiter:status 过滤 / required verifier / metric 排序 / tie-break
 - watcher:integration via testEffect + provideTmpdirInstance

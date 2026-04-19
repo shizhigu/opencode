@@ -30,15 +30,15 @@ class Request {
 ```ts
 function evaluate(permission, pattern, ...rulesets: Rule[][]): Rule {
   const rules = rulesets.flat()
-  const match = rules.findLast(rule =>
-    Wildcard.match(permission, rule.permission) &&
-    Wildcard.match(pattern, rule.pattern)
+  const match = rules.findLast(
+    (rule) => Wildcard.match(permission, rule.permission) && Wildcard.match(pattern, rule.pattern),
   )
-  return match ?? { action: "ask", permission, pattern: "*" }   // 默认 ask
+  return match ?? { action: "ask", permission, pattern: "*" } // 默认 ask
 }
 ```
 
 要点:
+
 - `findLast` → **后定义优先**(merge 时 user > agent > defaults)
 - 双层 wildcard:permission 和 pattern 各自匹
 - 不匹配就 fallback "ask"
@@ -46,6 +46,7 @@ function evaluate(permission, pattern, ...rulesets: Rule[][]): Rule {
 ## 3. 规则的来源与合并
 
 三个来源(在 `agent/agent.ts:108-263` 已展示过):
+
 1. **Defaults**(`agent.ts:87-104`):内置最弱规则(`*: allow`、`doom_loop: ask`、`*.env: ask`、external_directory: ask whitelisted dirs allow ...)
 2. **Agent-specific**:每个内置 agent merge defaults(build 加 question/plan_enter,plan 加 plan_exit + edit deny)
 3. **User config**(`opencode.json` 的 `permission` 字段):
@@ -120,12 +121,27 @@ permission.ask({
 ```
 
 `FILES` 集合白名单决定哪些命令需要做"路径权限检查":
+
 ```ts
 const FILES = new Set([
-  "cd", "push-location", "set-location",
-  "rm", "cp", "mv", "mkdir", "touch", "chmod", "chown",
-  "cat", "get-content", "set-content", "add-content",
-  "copy-item", "move-item", "remove-item", "new-item",
+  "cd",
+  "push-location",
+  "set-location",
+  "rm",
+  "cp",
+  "mv",
+  "mkdir",
+  "touch",
+  "chmod",
+  "chown",
+  "cat",
+  "get-content",
+  "set-content",
+  "add-content",
+  "copy-item",
+  "move-item",
+  "remove-item",
+  "new-item",
 ])
 ```
 
@@ -136,6 +152,7 @@ const FILES = new Set([
 ## 6. 自定义 permission 名
 
 permission 名是**任意字符串**,无中央注册:
+
 - 内置:`bash` / `edit` / `read` / `external_directory` / `task` / `todowrite` / `question` / `plan_enter` / `plan_exit` / `doom_loop` / `workflow_tool_approval` / `skill`
 - 自定义 plugin 工具自带任意:`github` / `slack` / `<your-tool>`(只要 ask 时填这个 key,evaluate 的 wildcard 就能匹)
 
@@ -144,6 +161,7 @@ permission 名是**任意字符串**,无中央注册:
 ## 7. UI 端权限提示(`tui/routes/session/permission.tsx`)
 
 订阅 `Bus.Event.Permission.Asked`,用户在 UI 里看到 modal:
+
 - 标题 = permission name
 - 描述 = patterns 列表
 - 三个按钮:**Always / Once / Reject**(reject 还可输入 feedback)
@@ -153,6 +171,7 @@ permission 名是**任意字符串**,无中央注册:
 ## 8. 安全模型评估
 
 ✅ 已有的:
+
 - 默认 `*: allow` 但 `*.env: ask`、`doom_loop: ask`、外部目录 ask
 - 用户可全局 deny(覆盖 LLM 默认)
 - 命令级路径解析(白名单内)
@@ -160,6 +179,7 @@ permission 名是**任意字符串**,无中央注册:
 - 会话内 always 持久化到项目级,跨 session 不丢
 
 ⚠️ 局限/隐患:
+
 - **不是 sandbox**:许可只是"问问用户",一旦执行就走 OS 权限
 - bash 重定向 / 管道 / `&&` 序列**绕过文件检查**
 - pattern 不支持 regex(只 wildcard `*`)
@@ -171,26 +191,26 @@ permission 名是**任意字符串**,无中央注册:
 
 ## 9. 与现成 sandbox 方案对比
 
-| 方案 | opencode | Cursor | Devin | Claude Code |
-|---|---|---|---|---|
-| ask/allow/deny ruleset | ✅ | ✅ | — | ✅ |
-| bash 命令路径解析 | ✅ tree-sitter | ✅ | — | ✅ |
-| process isolation | ❌ | ❌ | ✅ docker | ❌ |
-| network isolation | ❌ | ❌ | ✅ | ❌ |
-| ulimit / cgroup | ❌ | ❌ | ✅ | ❌ |
+| 方案                   | opencode       | Cursor | Devin     | Claude Code |
+| ---------------------- | -------------- | ------ | --------- | ----------- |
+| ask/allow/deny ruleset | ✅             | ✅     | —         | ✅          |
+| bash 命令路径解析      | ✅ tree-sitter | ✅     | —         | ✅          |
+| process isolation      | ❌             | ❌     | ✅ docker | ❌          |
+| network isolation      | ❌             | ❌     | ✅        | ❌          |
+| ulimit / cgroup        | ❌             | ❌     | ✅        | ❌          |
 
 ## 🔍 关键文件索引
 
-| 文件 | 作用 |
-|---|---|
-| `permission/index.ts` | Service + ask/reply + Bus events + persist |
-| `permission/evaluate.ts` | wildcard match + findLast + 默认 ask |
-| `permission/schema.ts` | PermissionID schema |
-| `permission/arity.ts` | per-tool 默认权限 arity 元数据 |
-| `tool/bash.ts:27-239` | tree-sitter 解析 + 路径展开 + permission.ask |
-| `agent/agent.ts:87-263` | defaults / build / plan / general / explore ruleset |
-| `tui/routes/session/permission.tsx` | UI 弹层 |
-| `session/session.sql.ts` 中 `PermissionTable` | DB 持久 |
+| 文件                                          | 作用                                                |
+| --------------------------------------------- | --------------------------------------------------- |
+| `permission/index.ts`                         | Service + ask/reply + Bus events + persist          |
+| `permission/evaluate.ts`                      | wildcard match + findLast + 默认 ask                |
+| `permission/schema.ts`                        | PermissionID schema                                 |
+| `permission/arity.ts`                         | per-tool 默认权限 arity 元数据                      |
+| `tool/bash.ts:27-239`                         | tree-sitter 解析 + 路径展开 + permission.ask        |
+| `agent/agent.ts:87-263`                       | defaults / build / plan / general / explore ruleset |
+| `tui/routes/session/permission.tsx`           | UI 弹层                                             |
+| `session/session.sql.ts` 中 `PermissionTable` | DB 持久                                             |
 
 ## 🧠 本节难点
 

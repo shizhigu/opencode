@@ -175,9 +175,7 @@ export const layer: Layer.Layer<
       // 3. 拿 branch 当前状态的 diff(相对于 forkPoint)。
       // 注意:snap.diff(hash) = git diff --cached <hash>,所以要和 forkPoint 比才看得到 LLM 的改动。
       // 跟 branchPoint 比是空 diff(当前状态 vs 自己)。
-      const diff = input.forkPoint
-        ? yield* snap.diff(input.forkPoint).pipe(Effect.catch(() => Effect.succeed("")))
-        : ""
+      const diff = input.forkPoint ? yield* snap.diff(input.forkPoint).pipe(Effect.catch(() => Effect.succeed(""))) : ""
 
       if (!diff || diff.trim().length === 0) {
         // LLM 没改任何文件 → 算 failed(没 suggestion 价值)

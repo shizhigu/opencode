@@ -79,7 +79,7 @@ The TUI is SolidJS rendered to the terminal via `@opentui/solid`. It runs in a w
 Core business logic is built on Effect (v4 beta). Two service flavors:
 
 - **Global services** via `makeRuntime` from `src/effect/run-service.ts` — shared across the process, deduped by a global `memoMap`. Examples: Account, Auth, AppFileSystem, Installation, Worktree.
-- **Instance-scoped services** via `InstanceState` from `src/effect/instance-state.ts` — one copy per open directory, backed by `ScopedCache`, automatically cleaned up on disposal. Examples: Agent, Bus, Command, Config, File, LSP, MCP, Permission, Plugin, Session*, Snapshot, ToolRegistry. If two open directories must not share state, use `InstanceState`.
+- **Instance-scoped services** via `InstanceState` from `src/effect/instance-state.ts` — one copy per open directory, backed by `ScopedCache`, automatically cleaned up on disposal. Examples: Agent, Bus, Command, Config, File, LSP, MCP, Permission, Plugin, Session\*, Snapshot, ToolRegistry. If two open directories must not share state, use `InstanceState`.
 
 Module shape: **never** use `export namespace Foo`. Use flat top-level exports and a self-reexport at the bottom of the file: `export * as Foo from "./foo"` (or `from "."` when the file is `index.ts`). Multi-sibling directories (`src/session/`, `src/config/`) deliberately have no barrel — import the specific sibling. Full Effect patterns: `packages/opencode/specs/effect/migration.md` and `packages/opencode/AGENTS.md`.
 
@@ -87,7 +87,7 @@ Module shape: **never** use `export namespace Foo`. Use flat top-level exports a
 
 ### Database (Drizzle)
 
-Schema files are colocated as `src/**/*.sql.ts` (table-per-feature). Migrations go to `packages/opencode/migration/<timestamp>_<slug>/` via `bun run --cwd packages/opencode db generate --name <slug>`. Use snake_case for table and column names so column-name strings don't have to be repeated. Join columns are `<entity>_id`; indexes are `<table>_<column>_idx`.
+Schema files are colocated as `src/**/*.sql.ts` (table-per-feature). Migrations go to `packages/opencode/migration/<timestamp>_<slug>/` via `bun run --cwd packages/opencode db generate --name <slug>`. Use snake*case for table and column names so column-name strings don't have to be repeated. Join columns are `<entity>_id`; indexes are `<table>*<column>\_idx`.
 
 ## Style guide (root `AGENTS.md` is authoritative)
 

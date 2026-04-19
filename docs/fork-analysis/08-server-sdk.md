@@ -6,44 +6,49 @@ opencode 的"任意客户端 attach 同一台 server"模式由 Hono + hono-opena
 
 ```ts
 const app = new Hono()
-  .onError(ErrorMiddleware)                                      // ① 全局错误 → JSON
-  .use(AuthMiddleware)                                           // ② Basic Auth(可选)
-  .use(LoggerMiddleware)                                         // ③ 请求日志 + 计时
-  .use(CompressionMiddleware)                                    // ④ gzip(部分路径排除)
-  .use(CorsMiddleware(opts))                                     // ⑤ CORS
-  .route("/global", GlobalRoutes())                              // ⑥ 全局路由
+  .onError(ErrorMiddleware) // ① 全局错误 → JSON
+  .use(AuthMiddleware) // ② Basic Auth(可选)
+  .use(LoggerMiddleware) // ③ 请求日志 + 计时
+  .use(CompressionMiddleware) // ④ gzip(部分路径排除)
+  .use(CorsMiddleware(opts)) // ⑤ CORS
+  .route("/global", GlobalRoutes()) // ⑥ 全局路由
 
-const runtime = adapter.create(app)   // #hono → bun 或 node adapter,顺便取 upgradeWebSocket
+const runtime = adapter
+  .create(app) // #hono → bun 或 node adapter,顺便取 upgradeWebSocket
 
-// 模式 A:工作区固定模式(Flag.OPENCODE_WORKSPACE_ID 已设)
-.use(InstanceMiddleware(workspaceID))   // ⑦ Instance.provide(directory, fn)
-.use(FenceMiddleware)                   // ⑧ x-opencode-sync 同步栅栏
-.route("/", InstanceRoutes(upgradeWebSocket))
+  // 模式 A:工作区固定模式(Flag.OPENCODE_WORKSPACE_ID 已设)
+  .use(InstanceMiddleware(workspaceID)) // ⑦ Instance.provide(directory, fn)
+  .use(FenceMiddleware) // ⑧ x-opencode-sync 同步栅栏
+  .route("/", InstanceRoutes(upgradeWebSocket))
 
-// 模式 B:多工作区模式
-.route("/", ControlPlaneRoutes())                             // ⑨ /auth/* 等
-.route("/", new Hono()
-   .use(InstanceMiddleware())
-   .route("/experimental/workspace", WorkspaceRoutes())
-   .use(WorkspaceRouterMiddleware(upgradeWebSocket)))         // ⑩ 跨机器路由
-.route("/", InstanceRoutes(upgradeWebSocket))
-.route("/", UIRoutes())                                       // ⑪ web UI 静态
+  // 模式 B:多工作区模式
+  .route("/", ControlPlaneRoutes()) // ⑨ /auth/* 等
+  .route(
+    "/",
+    new Hono()
+      .use(InstanceMiddleware())
+      .route("/experimental/workspace", WorkspaceRoutes())
+      .use(WorkspaceRouterMiddleware(upgradeWebSocket)),
+  ) // ⑩ 跨机器路由
+  .route("/", InstanceRoutes(upgradeWebSocket))
+  .route("/", UIRoutes()) // ⑪ web UI 静态
 ```
 
 > 🚀 **观察**:整个 server 在 `Flag.OPENCODE_WORKSPACE_ID` 这一个开关下分两种部署形态——单工作区和多工作区。**fork 时如果只想做"个人工具",可以直接砍掉 ControlPlane / WorkspaceRouter 两层,代码量减半**。
 
 ## 2. 三层路由的边界
 
-| 层 | 是否需要 Instance ALS | 典型路由 | 文件 |
-|---|---|---|---|
-| **Global** | ❌ | `/global/health`、`/global/event`、`/global/config`、`/global/dispose`、`/global/upgrade` | `server/routes/global.ts` |
-| **ControlPlane** | ❌ | `/auth/{providerID}` (PUT/DELETE)、`/doc` (OpenAPI JSON) | `server/routes/control/index.ts` |
-| **Instance** | ✅(InstanceMiddleware 装好 ALS) | 所有 `/session/*` `/file/*` `/pty/*` `/project/*` `/permission/*` `/event` | `server/routes/instance/*.ts` |
-| **Workspace** | ✅ + 路由选择 | `/experimental/workspace/*` | `server/routes/control/workspace.ts` |
+| 层               | 是否需要 Instance ALS           | 典型路由                                                                                  | 文件                                 |
+| ---------------- | ------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------ |
+| **Global**       | ❌                              | `/global/health`、`/global/event`、`/global/config`、`/global/dispose`、`/global/upgrade` | `server/routes/global.ts`            |
+| **ControlPlane** | ❌                              | `/auth/{providerID}` (PUT/DELETE)、`/doc` (OpenAPI JSON)                                  | `server/routes/control/index.ts`     |
+| **Instance**     | ✅(InstanceMiddleware 装好 ALS) | 所有 `/session/*` `/file/*` `/pty/*` `/project/*` `/permission/*` `/event`                | `server/routes/instance/*.ts`        |
+| **Workspace**    | ✅ + 路由选择                   | `/experimental/workspace/*`                                                               | `server/routes/control/workspace.ts` |
 
 ## 3. 完整 REST 端点速查
 
 ### 3.1 Session 管理(`instance/session.ts`)
+
 ```
 GET    /session                              → Session.Info[]
 GET    /session/status                       → Record<sid, SessionStatus.Info>
@@ -75,6 +80,7 @@ DELETE /session/:id/message/:mid/part/:pid   → boolean
 ```
 
 ### 3.2 其他实例路由
+
 ```
 GET  /project   /project/current   /project/reload
 GET  /config    PATCH /config
@@ -89,6 +95,7 @@ GET  /event                                     ★ SSE 实例事件流
 ```
 
 ### 3.3 Global 路由
+
 ```
 GET   /global/health                       → { healthy, version }
 GET   /global/event                        → SSE GlobalEvent stream
@@ -99,6 +106,7 @@ POST  /global/upgrade                      → { success, version|error }
 ```
 
 ### 3.4 ControlPlane
+
 ```
 PUT   /auth/:providerID                    → boolean (写凭证)
 DELETE /auth/:providerID                   → boolean
@@ -114,6 +122,7 @@ GET   /doc                                 → OpenAPI JSON
 **SSE 才是"事件流"主通道**:`/global/event` 和 `/event`。每 10s 心跳。订阅源是 `Bus.subscribeAll()`(实例级)和 `GlobalBus`(进程级)。
 
 事件 schema:
+
 ```ts
 GlobalEvent {
   directory, project, workspace,
@@ -156,6 +165,7 @@ GlobalEvent {
 ## 6. 客户端 attach 流程
 
 启动 `opencode serve --port 4096` 后:
+
 ```
 TUI:    bun dev → worker.ts 起 server → 主线程 RPC + EventSource attach
 TUI 远程: opencode attach http://host:4096 → SDK + EventSource
@@ -185,7 +195,7 @@ ACP:    opencode acp → JSON-RPC over stdio,内部还是 SDK
 3. **写路由**(`src/server/routes/instance/foo.ts`):
    ```ts
    import { describeRoute, resolver, validator } from "hono-openapi"
-   export const FooRoutes = () => new Hono().post("/", 
+   export const FooRoutes = () => new Hono().post("/",
      describeRoute({summary:"...", operationId:"foo.do", responses:{200:{...}}}),
      validator("json", zodSchema),
      async (c) => jsonRequest("FooRoutes.do", c, function*() {
@@ -221,26 +231,27 @@ export * as Foo from "./foo"   // 自再导出
 ```
 
 然后:
+
 - 加到 `src/effect/app-runtime.ts` 的 `AppLayer.mergeAll(...)`
 - 任何 service 内 `const foo = yield* Foo.Service` 即可用
 
 ## 🔍 关键文件索引
 
-| 文件 | 作用 |
-|---|---|
-| `server/server.ts` | 装配 + listen + openapi() |
-| `server/middleware.ts` | Auth/Logger/Compression/CORS/Error |
-| `server/fence.ts` | x-opencode-sync 同步栅栏 |
-| `server/workspace.ts` | 多工作区路由选择 |
-| `server/proxy.ts` | HTTP/WS 跨工作区转发 |
-| `server/mdns.ts` | mDNS 公布 |
-| `server/projectors.ts` | 把 Effect Service 注入 c.var(请求级) |
-| `server/routes/global.ts` | 全局路由 |
-| `server/routes/control/*` | ControlPlane + Workspace |
-| `server/routes/instance/*` | 实例路由(session/file/pty/...) |
-| `server/routes/instance/middleware.ts` | InstanceMiddleware |
-| `server/routes/ui.ts` | web UI 静态托管 |
-| `packages/sdk/js/script/build.ts` | SDK 生成入口 |
+| 文件                                   | 作用                                 |
+| -------------------------------------- | ------------------------------------ |
+| `server/server.ts`                     | 装配 + listen + openapi()            |
+| `server/middleware.ts`                 | Auth/Logger/Compression/CORS/Error   |
+| `server/fence.ts`                      | x-opencode-sync 同步栅栏             |
+| `server/workspace.ts`                  | 多工作区路由选择                     |
+| `server/proxy.ts`                      | HTTP/WS 跨工作区转发                 |
+| `server/mdns.ts`                       | mDNS 公布                            |
+| `server/projectors.ts`                 | 把 Effect Service 注入 c.var(请求级) |
+| `server/routes/global.ts`              | 全局路由                             |
+| `server/routes/control/*`              | ControlPlane + Workspace             |
+| `server/routes/instance/*`             | 实例路由(session/file/pty/...)       |
+| `server/routes/instance/middleware.ts` | InstanceMiddleware                   |
+| `server/routes/ui.ts`                  | web UI 静态托管                      |
+| `packages/sdk/js/script/build.ts`      | SDK 生成入口                         |
 
 ## 🧠 本节难点
 

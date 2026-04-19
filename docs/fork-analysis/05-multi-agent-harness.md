@@ -25,23 +25,25 @@ opencode 的 multi-agent 不是真正的"agent 之间自由协作",而是一个*
 ```
 
 **mode 含义**:
+
 - `primary`:**Tab 可切换的主 agent**。出现在 UI 顶部 selector。
 - `subagent`:**只能被 task tool 调用**或 `@name` mention。不在 selector。
 - `all`:既能当 primary 又能当 subagent。
 
 ## 2. 内置 7 个 agent(`agent/agent.ts:108-234`)
 
-| name | mode | hidden | 关键差异 |
-|---|---|---|---|
-| **build** | primary | no | 默认。`question/plan_enter = allow`,其他走 defaults(`* = allow`,doom_loop=ask,read .env=ask) |
-| **plan** | primary | no | **edit:* = deny**(只允许 `.opencode/plans/*.md`),`plan_exit = allow` |
-| **general** | subagent | no | 通用复杂任务子 agent;`todowrite = deny` |
-| **explore** | subagent | no | **极度受限**:仅 `grep/glob/list/bash/webfetch/websearch/codesearch/read = allow`,其他 `* = deny`;有专用 `PROMPT_EXPLORE` |
-| **compaction** | primary | yes | 自动压缩用,`* = deny`,有 `PROMPT_COMPACTION` |
-| **title** | primary | yes | 给 session 起标题用,temperature 0.5,`PROMPT_TITLE` |
-| **summary** | primary | yes | 生成会话总结,`PROMPT_SUMMARY` |
+| name           | mode     | hidden | 关键差异                                                                                                                 |
+| -------------- | -------- | ------ | ------------------------------------------------------------------------------------------------------------------------ |
+| **build**      | primary  | no     | 默认。`question/plan_enter = allow`,其他走 defaults(`* = allow`,doom_loop=ask,read .env=ask)                             |
+| **plan**       | primary  | no     | **edit:\* = deny**(只允许 `.opencode/plans/*.md`),`plan_exit = allow`                                                    |
+| **general**    | subagent | no     | 通用复杂任务子 agent;`todowrite = deny`                                                                                  |
+| **explore**    | subagent | no     | **极度受限**:仅 `grep/glob/list/bash/webfetch/websearch/codesearch/read = allow`,其他 `* = deny`;有专用 `PROMPT_EXPLORE` |
+| **compaction** | primary  | yes    | 自动压缩用,`* = deny`,有 `PROMPT_COMPACTION`                                                                             |
+| **title**      | primary  | yes    | 给 session 起标题用,temperature 0.5,`PROMPT_TITLE`                                                                       |
+| **summary**    | primary  | yes    | 生成会话总结,`PROMPT_SUMMARY`                                                                                            |
 
 **默认 ruleset**(`agent.ts:87-104`):
+
 ```
 "*": "allow",
 doom_loop: "ask",
@@ -63,6 +65,7 @@ read: { "*": "allow", "*.env": "ask", "*.env.*": "ask", "*.env.example": "allow"
 3. **`.opencode/agent/<name>.md`**(YAML frontmatter + body 当 prompt)
 
 后两个会**和内置同名 agent 深度合并**,典型 markdown:
+
 ```markdown
 ---
 mode: subagent
@@ -83,19 +86,24 @@ tools:
 ## 4. UI 切换 mode(Tab)
 
 `acp/agent.ts:1136-1153` 暴露给客户端的可选 mode list:
+
 ```ts
-agents.filter(a => a.mode !== "subagent" && !a.hidden)
-       .map(a => ({ id: a.name, name: a.name, description: a.description }))
+agents
+  .filter((a) => a.mode !== "subagent" && !a.hidden)
+  .map((a) => ({ id: a.name, name: a.name, description: a.description }))
 ```
+
 所以 Tab 上能看到的就是 `primary && !hidden`。
 
 切换实现 `acp/agent.ts:1307-1314`:`SetSessionMode` → `sessionManager.setMode(sid, modeId)`。后端把 session 的 `agent` 字段改写,下一轮 `runLoop` 用新 agent 跑。
 
 **Plan reminder 注入**(`session/prompt.ts:279-291` 附近):当 `agent.mode === "plan"` 或 agent name 是 plan,会在 system prompt 末尾插一条提醒:
+
 ```
 Plan mode is active. The user indicated that they do not want you to execute yet —
 you MUST NOT make any edits...This supersedes any other instructions you have received.
 ```
+
 看 `session/prompt/plan-reminder-anthropic.txt`。
 
 ## 5. 子 agent 调用机制
@@ -116,7 +124,7 @@ const executeTask = function*(params: {description, prompt, subagent_type, task_
   const canTask = !permission.deny(next, "task")
 
   // 1. 复用或新建 child session
-  const session = params.task_id 
+  const session = params.task_id
     ? yield* sessions.get(SessionID.make(params.task_id))
     : yield* sessions.create({
         parentID: ctx.sessionID,
@@ -150,9 +158,11 @@ const executeTask = function*(params: {description, prompt, subagent_type, task_
 ### 5.3 完成后的衔接
 
 主 session 收到 result 后,`runLoop` 会**自动追加一条 synthetic user 消息**:
+
 ```
 Summarize the task tool output above and continue with your task.
 ```
+
 让主 agent 把 subagent 输出消化掉。
 
 ### 5.4 防递归
@@ -166,6 +176,7 @@ Summarize the task tool output above and continue with your task.
 ## 6. ACP(Agent Client Protocol)
 
 `src/acp/`(types.ts + agent.ts 1500+ 行 + session.ts):
+
 - 这是 **opencode 暴露给外部 IDE/客户端**的协议(本质是 JSON-RPC over stdio/socket)。
 - **不是** MCP(MCP 是 opencode **作为 client** 去连别人的协议,见 `src/mcp/` 和 04-tool-system §8)。
 - ACP 的方法集近似:`session.list / session.create / session.prompt / setSessionMode / setSessionModel / permission.reply / loadAvailableModes / loadModels / extractCommand`。
@@ -187,6 +198,7 @@ Summarize the task tool output above and continue with your task.
 | 其他 | `prompt/default.txt` |
 
 `runLoop` 装配顺序:
+
 ```
 [base provider prompt or agent.prompt]   ← 互斥(agent.prompt 优先)
 + environment context (cwd/git/env)
@@ -216,10 +228,11 @@ Summarize the task tool output above and continue with your task.
 ### 8.2 Command(`command/index.ts`)
 
 slash command,4 种来源:
+
 1. **内置**(`command/index.ts:84-102`):`/init`、`/review`
 2. **用户配置**:`opencode.json` 的 `command` 字段:
    ```json
-   { "command": { "ship": { "description":"...", "template":"...", "agent":"build", "subtask":true } } }
+   { "command": { "ship": { "description": "...", "template": "...", "agent": "build", "subtask": true } } }
    ```
 3. **MCP commands**(`command/index.ts:119` 附近):MCP server 的 `prompts/list` 拉来的
 4. **Skill 自动转 command**(`command/index.ts:148-159`):每个 skill 可以以 `/<skill-name> arg1 arg2` 方式触发(等价 `skill({name})` + 拼参数)
@@ -250,18 +263,18 @@ slash command,4 种来源:
 
 ## 🔍 关键文件索引
 
-| 文件 | 作用 |
-|---|---|
-| `agent/agent.ts` | Agent 定义、内置 agents、配置合并 |
-| `agent/prompt/*.txt` | explore/compaction/summary/title 的 prompt |
-| `session/prompt.ts:550-716` | `executeTask` 子 agent 调度 |
-| `session/system.ts` | 模型族到 base prompt 的映射 |
-| `session/prompt/*.txt` | 各模型族的基础 system prompt |
-| `tool/task.ts` | task tool 入口 |
-| `tool/skill.ts` + `skill/index.ts` | Skill 加载 |
-| `command/index.ts` | Slash command |
-| `acp/agent.ts` | ACP 实现(对外通信协议) |
-| `app/src/components/prompt-input/build-request-parts.ts` | @mention 解析 |
+| 文件                                                     | 作用                                       |
+| -------------------------------------------------------- | ------------------------------------------ |
+| `agent/agent.ts`                                         | Agent 定义、内置 agents、配置合并          |
+| `agent/prompt/*.txt`                                     | explore/compaction/summary/title 的 prompt |
+| `session/prompt.ts:550-716`                              | `executeTask` 子 agent 调度                |
+| `session/system.ts`                                      | 模型族到 base prompt 的映射                |
+| `session/prompt/*.txt`                                   | 各模型族的基础 system prompt               |
+| `tool/task.ts`                                           | task tool 入口                             |
+| `tool/skill.ts` + `skill/index.ts`                       | Skill 加载                                 |
+| `command/index.ts`                                       | Slash command                              |
+| `acp/agent.ts`                                           | ACP 实现(对外通信协议)                     |
+| `app/src/components/prompt-input/build-request-parts.ts` | @mention 解析                              |
 
 ## 🧠 本节难点
 

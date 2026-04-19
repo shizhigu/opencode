@@ -62,17 +62,15 @@ export const layer: Layer.Layer<Service, never, ChildProcessSpawner.ChildProcess
           return { exit: exit as number, stdout, stderr }
         }),
       )
-      const result = yield* exec
-        .pipe(Effect.timeout(`${spec.timeoutMs ?? DEFAULT_TIMEOUT} millis`))
-        .pipe(
-          Effect.catch((cause) =>
-            Effect.succeed({
-              exit: -1,
-              stdout: "",
-              stderr: cause instanceof Error ? cause.message : String(cause),
-            }),
-          ),
-        )
+      const result = yield* exec.pipe(Effect.timeout(`${spec.timeoutMs ?? DEFAULT_TIMEOUT} millis`)).pipe(
+        Effect.catch((cause) =>
+          Effect.succeed({
+            exit: -1,
+            stdout: "",
+            stderr: cause instanceof Error ? cause.message : String(cause),
+          }),
+        ),
+      )
       const elapsed = Date.now() - started
       const pass = result.exit === 0
       const metric = pass && spec.metricFromOutput ? spec.metricFromOutput(result.stdout, result.stderr) : undefined

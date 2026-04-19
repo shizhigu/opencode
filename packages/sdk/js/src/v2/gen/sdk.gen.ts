@@ -56,6 +56,13 @@ import type {
   GlobalUpgradeErrors,
   GlobalUpgradeResponses,
   InstanceDisposeResponses,
+  LivingRulesListResponses,
+  LivingRunResponses,
+  LivingSuggestionsAcceptResponses,
+  LivingSuggestionsGetResponses,
+  LivingSuggestionsListResponses,
+  LivingSuggestionsRejectResponses,
+  LivingTriggerResponses,
   LspStatusResponses,
   McpAddErrors,
   McpAddResponses,
@@ -4098,6 +4105,264 @@ export class Tui extends HeyApiClient {
   }
 }
 
+export class Rules extends HeyApiClient {
+  /**
+   * List Living rules
+   */
+  public list<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<LivingRulesListResponses, unknown, ThrowOnError>({
+      url: "/living/rules",
+      ...options,
+      ...params,
+    })
+  }
+}
+
+export class Suggestions extends HeyApiClient {
+  /**
+   * List pending Living suggestions
+   */
+  public list<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<LivingSuggestionsListResponses, unknown, ThrowOnError>({
+      url: "/living/suggestions",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get a single Living suggestion
+   */
+  public get<ThrowOnError extends boolean = false>(
+    parameters: {
+      id: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "id" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<LivingSuggestionsGetResponses, unknown, ThrowOnError>({
+      url: "/living/suggestions/{id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Accept a Living suggestion (apply diff or commit to branch)
+   */
+  public accept<ThrowOnError extends boolean = false>(
+    parameters: {
+      id: string
+      directory?: string
+      workspace?: string
+      feedback?: string
+      commitToBranch?: boolean
+      branchPrefix?: string
+      commitMessage?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "id" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "feedback" },
+            { in: "body", key: "commitToBranch" },
+            { in: "body", key: "branchPrefix" },
+            { in: "body", key: "commitMessage" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<LivingSuggestionsAcceptResponses, unknown, ThrowOnError>({
+      url: "/living/suggestions/{id}/accept",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Reject (discard) a Living suggestion
+   */
+  public reject<ThrowOnError extends boolean = false>(
+    parameters: {
+      id: string
+      directory?: string
+      workspace?: string
+      feedback?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "id" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "feedback" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<LivingSuggestionsRejectResponses, unknown, ThrowOnError>({
+      url: "/living/suggestions/{id}/reject",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+}
+
+export class Living extends HeyApiClient {
+  /**
+   * Manually emit a file-change event for Living
+   */
+  public trigger<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      file?: string
+      event?: "add" | "change" | "unlink"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "file" },
+            { in: "body", key: "event" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<LivingTriggerResponses, unknown, ThrowOnError>({
+      url: "/living/trigger",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Run a named rule against a file (bypass matching)
+   */
+  public run<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      rule?: string
+      file?: string
+      speculation?: number
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "rule" },
+            { in: "body", key: "file" },
+            { in: "body", key: "speculation" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<LivingRunResponses, unknown, ThrowOnError>({
+      url: "/living/run",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  private _rules?: Rules
+  get rules(): Rules {
+    return (this._rules ??= new Rules({ client: this.client }))
+  }
+
+  private _suggestions?: Suggestions
+  get suggestions(): Suggestions {
+    return (this._suggestions ??= new Suggestions({ client: this.client }))
+  }
+}
+
 export class Instance extends HeyApiClient {
   /**
    * Dispose instance
@@ -4428,6 +4693,11 @@ export class OpencodeClient extends HeyApiClient {
   private _tui?: Tui
   get tui(): Tui {
     return (this._tui ??= new Tui({ client: this.client }))
+  }
+
+  private _living?: Living
+  get living(): Living {
+    return (this._living ??= new Living({ client: this.client }))
   }
 
   private _instance?: Instance

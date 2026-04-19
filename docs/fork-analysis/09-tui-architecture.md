@@ -17,14 +17,16 @@ opencode 的 TUI 是**业界少见的"用响应式框架渲染终端"**的实现
 **主线程**:`cli/cmd/tui/thread.ts` 启动 worker,创建 worker fetch + EventSource(走 worker 提供的 SSE),然后跑 SolidJS 渲染。
 
 **Worker 线程**:`cli/cmd/tui/worker.ts:46-95` 暴露 RPC:
+
 ```ts
 {
-  fetch(req)           // 转给 server.app.fetch(req)
-  server()             // 拿 server URL/listener
-  reload(directory)    // Instance.reload(...)
-  shutdown()           // Instance.disposeAll
+  fetch(req) // 转给 server.app.fetch(req)
+  server() // 拿 server URL/listener
+  reload(directory) // Instance.reload(...)
+  shutdown() // Instance.disposeAll
 }
 ```
+
 `GlobalBus.on("event", e => parentPort.postMessage(...))` 把事件转发主线程的 EventSource。
 
 > 🚀 **观察**:这套拓扑让 TUI 启动只需 2 个进程通信开销,而且 server 的所有端点(包括 web UI、远端 attach)和 TUI 用的是**同一个 fetch**。fork 时如果想让 TUI 跑在远端 server(只本地渲染),把 worker.ts 删掉、thread.ts 直接 fetch 远端 URL 即可。
@@ -34,6 +36,7 @@ opencode 的 TUI 是**业界少见的"用响应式框架渲染终端"**的实现
 ```ts
 CliLayer = Observability.layer + TuiConfig.layer + Npm.defaultLayer
 ```
+
 TUI 进程并不深度跑 Effect runtime——仅在配置加载、npm 解析等地方用。**业务逻辑的 Effect 全在 worker 的 server 里**。这降低了 TUI 进程的 Effect overhead。
 
 ## 3. 全局 Store(`context/sync.tsx:34-106`)
@@ -43,19 +46,19 @@ const [store, setStore] = createStore<SyncState>()
 
 interface SyncState {
   status: "loading" | "partial" | "complete"
-  provider:        Provider[]
-  agent:           Agent[]
-  session:         Session[]
-  session_status:  Record<sid, SessionStatus.Info>
-  message:         Record<sid, MessageV2.Info[]>
-  part:            Record<mid, MessageV2.Part[]>
-  permission:      Record<sid, Permission.Request[]>
-  question:        Record<sid, Question[]>
-  command:         Command[]
-  lsp:             LspStatus[]
-  mcp:             Record<string, McpStatus>
-  todo:            Record<sid, Todo.Info[]>
-  vcs:             VcsInfo
+  provider: Provider[]
+  agent: Agent[]
+  session: Session[]
+  session_status: Record<sid, SessionStatus.Info>
+  message: Record<sid, MessageV2.Info[]>
+  part: Record<mid, MessageV2.Part[]>
+  permission: Record<sid, Permission.Request[]>
+  question: Record<sid, Question[]>
+  command: Command[]
+  lsp: LspStatus[]
+  mcp: Record<string, McpStatus>
+  todo: Record<sid, Todo.Info[]>
+  vcs: VcsInfo
   // ...
 }
 ```
@@ -63,19 +66,21 @@ interface SyncState {
 `event.subscribe()` 监听服务器事件,switch 到对应 case 用 `produce` / `reconcile` 局部更新。**关键优化**:用 `Binary.search` O(log n) 定位 message/part 的 index 再 reconcile,避免遍历整个数组。
 
 辅助 store:
-- `context/local.tsx`     — 本地选择(current agent/model、favorite、recent)
-- `context/theme.tsx`     — 主题色 + 亮/暗自适应
-- `context/keybind.tsx`   — 键位 + leader key 状态
-- `context/kv.tsx`        — 持久化 KV(sidebar 偏好等)
-- `context/route.tsx`     — 当前路由 home/session/plugin
-- `context/dialog.tsx`    — 对话框栈
-- `context/command.tsx`   — slash command 注册
+
+- `context/local.tsx` — 本地选择(current agent/model、favorite、recent)
+- `context/theme.tsx` — 主题色 + 亮/暗自适应
+- `context/keybind.tsx` — 键位 + leader key 状态
+- `context/kv.tsx` — 持久化 KV(sidebar 偏好等)
+- `context/route.tsx` — 当前路由 home/session/plugin
+- `context/dialog.tsx` — 对话框栈
+- `context/command.tsx` — slash command 注册
 - `context/prompt.tsx` / `context/prompt-history.tsx` / `context/prompt-stash.tsx` — prompt 输入态
-- `context/frecency.tsx`  — 频率排序
+- `context/frecency.tsx` — 频率排序
 
 ## 4. Provider 嵌套(`app.tsx:140-201`)
 
 19 层 Provider 嵌套(非常 React-style):
+
 ```
 ErrorBoundary
 └─ ArgsProvider                  // CLI args
@@ -120,15 +125,17 @@ Session
 ```
 
 **消息渲染**(`session/index.tsx:1418-1422`):
+
 ```ts
 const PART_MAPPING = {
-  text:      TextPart,
-  tool:      ToolPart,
+  text: TextPart,
+  tool: ToolPart,
   reasoning: ReasoningPart,
 }
 ```
 
 **ToolPart 分发**(`session/index.tsx:1529-1575`):每个 tool 一个组件
+
 ```
 Switch:
   bash    => Bash
@@ -182,8 +189,11 @@ opentui 是个**面向 SolidJS 的终端渲染器**。原生组件:`<box>`, `<te
 ## 8. 键位系统(`context/keybind.tsx`)
 
 ```ts
-keybinds = createMemo(() => 
-  pipe(config.keybinds ?? {}, mapValues(v => Keybind.parse(v)))
+keybinds = createMemo(() =>
+  pipe(
+    config.keybinds ?? {},
+    mapValues((v) => Keybind.parse(v)),
+  ),
 )
 state = { leader: false }
 ```
@@ -191,6 +201,7 @@ state = { leader: false }
 **Leader key**:类 vim 模式。按下 leader → `state.leader = true` 2 秒,再按下一个键触发组合键(比如 `<leader>q` = quit)。
 
 **键位作用域**:`useKeyboard()` hook 在组件内监听,传 keybind id 到 `useKeybind().match(...)`。
+
 - 全局键(在 `app.tsx` 注册):agent/model/session/theme cycle、help、exit
 - 局部键(在组件):messages_next/prev、input_undo/del/autocomplete...
 
@@ -199,6 +210,7 @@ state = { leader: false }
 35+ 内置主题(`context/theme/*.json`):dracula、nord、gruvbox、catppuccin、tokyonight、everforest、kanagawa、rosepine、…
 
 JSON schema:
+
 ```ts
 {
   theme: {
@@ -217,6 +229,7 @@ JSON schema:
 ## 10. TUI 配置(`config/tui.ts:92-148`)
 
 3 层 merge(后覆盖前):
+
 ```
 1. ~/.config/opencode/tui.json       (user 全局)
 2. $OPENCODE_TUI_CONFIG              (临时覆盖)
@@ -228,16 +241,19 @@ JSON schema:
 ## 11. TUI 插件系统(`plugin/runtime.ts` + `plugin/api.tsx`)
 
 **`feature-plugins/`**:**内置 first-party 插件**(硬编码,但通过插件接口注册):
+
 - `home/`(logo / tips / footer)
 - `sidebar/`(agent / files / lsp / mcp / context / todo / footer)
 - `system/`(plugins 管理界面)
-通过 `TuiPluginRuntime.Slot()`(`app.tsx:868`)在 UI 中插入。
+  通过 `TuiPluginRuntime.Slot()`(`app.tsx:868`)在 UI 中插入。
 
 **`plugin/`**:**第三方 / 用户插件**(动态加载):
+
 - 读 `tui.json.plugin[]`
 - 调用 `plugin.tui({api: TuiPluginApi})` 注册路由/命令/keybind/slot
 
 `TuiPluginApi`(`plugin/api.tsx`):
+
 ```ts
 {
   route:    { register, navigate, current }

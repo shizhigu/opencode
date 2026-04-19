@@ -192,7 +192,8 @@ const attachLogger = Effect.gen(function* () {
   })
   yield* bus.subscribeCallback(LivingEvent.Event.TaskFinished, (e) => {
     UI.println(
-      `[living] task finished  status=${e.properties.status}` + (e.properties.reason ? ` (${e.properties.reason})` : ""),
+      `[living] task finished  status=${e.properties.status}` +
+        (e.properties.reason ? ` (${e.properties.reason})` : ""),
     )
   })
 })
@@ -320,7 +321,10 @@ const SuggestRejectCommand = cmd({
           Effect.gen(function* () {
             const store = yield* LivingSuggestions.Service
             yield* store.init()
-            const result = yield* store.reject(SuggestionID.make(args.id as string), args.feedback as string | undefined)
+            const result = yield* store.reject(
+              SuggestionID.make(args.id as string),
+              args.feedback as string | undefined,
+            )
             if (result.removed) {
               UI.println(`suggestion ${args.id as string} rejected`)
             } else {

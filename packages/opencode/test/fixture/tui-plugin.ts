@@ -97,6 +97,7 @@ type Opts = {
     part?: HostPluginApi["state"]["part"]
     lsp?: HostPluginApi["state"]["lsp"]
     mcp?: HostPluginApi["state"]["mcp"]
+    living?: HostPluginApi["state"]["living"]
   }
   theme?: {
     selected?: string
@@ -293,6 +294,11 @@ export function createTuiPluginApi(opts: Opts = {}): HostPluginApi {
       part: opts.state?.part ?? (() => []),
       lsp: opts.state?.lsp ?? (() => []),
       mcp: opts.state?.mcp ?? (() => []),
+      living: opts.state?.living ?? {
+        rules: () => [],
+        activeTasks: () => [],
+        suggestions: () => [],
+      },
     },
     theme: {
       get current() {

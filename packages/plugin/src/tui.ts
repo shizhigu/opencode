@@ -283,6 +283,46 @@ export type TuiState = {
   part: (messageID: string) => ReadonlyArray<Part>
   lsp: () => ReadonlyArray<TuiSidebarLspItem>
   mcp: () => ReadonlyArray<TuiSidebarMcpItem>
+  living: {
+    rules: () => ReadonlyArray<TuiSidebarLivingRule>
+    activeTasks: () => ReadonlyArray<TuiSidebarLivingTask>
+    suggestions: () => ReadonlyArray<TuiSidebarLivingSuggestion>
+  }
+}
+
+export type TuiSidebarLivingRule = {
+  name: string
+  agent: string
+  fileGlob: string
+  contentIncludes?: string
+  speculation: number
+}
+
+export type TuiSidebarLivingTask = {
+  taskID: string
+  ruleName: string
+  agent: string
+  targetFile: string
+  speculation: number
+  startedAt: number
+  branches: Record<
+    string,
+    {
+      branchID: string
+      index: number
+      status: "running" | "completed" | "failed" | "cancelled"
+      errorMessage?: string
+    }
+  >
+}
+
+export type TuiSidebarLivingSuggestion = {
+  id: string
+  taskID: string
+  branchID: string
+  diff: string
+  verifiers: ReadonlyArray<{ name: string; pass: boolean; metric?: number }>
+  createdAt: number
 }
 
 type TuiConfigView = Pick<PluginConfig, "$schema" | "theme" | "keybinds" | "plugin"> &

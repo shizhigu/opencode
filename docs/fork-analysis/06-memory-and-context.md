@@ -7,6 +7,7 @@ opencode 的 memory 系统**仅 session 内**:有自动压缩、上下文文件�
 ### 1.1 Token 上限来源
 
 `provider/models.ts:45-69`:从 https://models.dev/api.json 拉每个模型的元数据,缓存 5 分钟 TTL。schema:
+
 ```ts
 limit: { context: number, input?: number, output: number }
 ```
@@ -20,6 +21,7 @@ isOverflow = (sessionTokens >= usable)
 ```
 
 可配置(`config.compaction`):
+
 - `auto: true` 默认开
 - `reserved: min(20_000, maxOutput)`
 - `prune: true` 压缩后是否清旧 tool 输出
@@ -29,6 +31,7 @@ isOverflow = (sessionTokens >= usable)
 触发点:`runLoop` 在每次准备 LLM 调用之前判 `isOverflow(tokens, model)`,真就跑 compaction。
 
 实现是**调用专用 `compaction` agent**(就是上一章列的 hidden primary agent),用 `compaction.txt` 模板:
+
 ```
 ## Goal
 ## Instructions
@@ -55,12 +58,12 @@ isOverflow = (sessionTokens >= usable)
 
 ### 4.1 Schema(`session/session.sql.ts`)
 
-| 表 | 主要字段 |
-|---|---|
-| `SessionTable` | id, slug, project_id, parent_id, title, summary_*, share_url, revert, permission, time_* |
-| `MessageTable` | id, session_id, role, agent, model, time_created, ... |
-| `PartTable` | id, message_id, session_id, type, ...(每种 part 一组字段) |
-| `TodoTable` | session_id 关联的 todos |
+| 表             | 主要字段                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| `SessionTable` | id, slug, project*id, parent_id, title, summary*_, share*url, revert, permission, time*_ |
+| `MessageTable` | id, session_id, role, agent, model, time_created, ...                                    |
+| `PartTable`    | id, message_id, session_id, type, ...(每种 part 一组字段)                                |
+| `TodoTable`    | session_id 关联的 todos                                                                  |
 
 (详见 10-storage-snapshot.md)
 
@@ -89,6 +92,7 @@ isOverflow = (sessionTokens >= usable)
 ## 6. 配置层级合并
 
 `config/index.ts` 里(`src/config/`)是个三层 merge:
+
 1. `Global.Path.config`(典型 `~/.opencode/`)— 全局
 2. `<repo>/.opencode/`(可递归向上,monorepo 友好)— 项目级
 3. `OPENCODE_CONFIG_DIR`(若设)— 临时覆盖
@@ -130,18 +134,18 @@ runLoop step:
 
 ## 🔍 关键文件索引
 
-| 文件 | 作用 |
-|---|---|
-| `session/overflow.ts` | `isOverflow()` |
-| `session/compaction.ts:137-364` | 自动压缩 |
-| `session/instruction.ts:17-200` | AGENTS.md / CLAUDE.md / instructions |
-| `session/system.ts` | environment + skills + provider base prompt |
+| 文件                            | 作用                                               |
+| ------------------------------- | -------------------------------------------------- |
+| `session/overflow.ts`           | `isOverflow()`                                     |
+| `session/compaction.ts:137-364` | 自动压缩                                           |
+| `session/instruction.ts:17-200` | AGENTS.md / CLAUDE.md / instructions               |
+| `session/system.ts`             | environment + skills + provider base prompt        |
 | `session/message-v2.ts:579-939` | `toModelMessagesEffect`、`page`、`filterCompacted` |
-| `tool/truncate.ts` | tool 输出截断 |
-| `provider/models.ts:45-69` | context limit 元数据 |
-| `agent/prompt/compaction.txt` | 压缩 prompt 模板 |
-| `agent/prompt/summary.txt` | 总结 prompt 模板 |
-| `skill/index.ts` | skill 发现 |
+| `tool/truncate.ts`              | tool 输出截断                                      |
+| `provider/models.ts:45-69`      | context limit 元数据                               |
+| `agent/prompt/compaction.txt`   | 压缩 prompt 模板                                   |
+| `agent/prompt/summary.txt`      | 总结 prompt 模板                                   |
+| `skill/index.ts`                | skill 发现                                         |
 
 ## 🧠 本节难点
 

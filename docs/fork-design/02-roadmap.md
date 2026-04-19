@@ -4,20 +4,20 @@
 
 ## 已交付(W1-W4)
 
-| 项 | 状态 | 文件 |
-|---|---|---|
-| Rule 解析(markdown frontmatter + body 模板) | ✅ | `living/rule.ts` |
-| Loader(扫 `.opencode/living/*.md`) | ✅ | `living/loader.ts` |
-| Watcher(订阅 FileWatcher → emit TaskSpawned) | ✅ | `living/watcher.ts` |
-| Pool(concurrency-bounded queue + runner injection) | ✅ | `living/pool.ts` |
-| Verifier(serial fast-fail spec runner) | ✅ | `living/verifier.ts` |
-| Arbiter(纯函数评分 + winner) | ✅ | `living/arbiter.ts` |
-| Spec(N branch + Snapshot 隔离 + LLM 驱动) | ✅ | `living/spec.ts` |
-| Suggestions(record + accept(git apply / branch) + reject) | ✅ | `living/suggestions.ts` |
-| CLI(7 subcommands) | ✅ | `cli/cmd/living.ts` |
-| Server routes(`/living/*` 6 端点) | ✅ | `server/routes/instance/living.ts` |
-| 测试(51 cases) | ✅ | `test/living/` |
-| Demo 脚本 + README + Blog | ✅ | `script/living-demo.sh` 等 |
+| 项                                                        | 状态 | 文件                               |
+| --------------------------------------------------------- | ---- | ---------------------------------- |
+| Rule 解析(markdown frontmatter + body 模板)               | ✅   | `living/rule.ts`                   |
+| Loader(扫 `.opencode/living/*.md`)                        | ✅   | `living/loader.ts`                 |
+| Watcher(订阅 FileWatcher → emit TaskSpawned)              | ✅   | `living/watcher.ts`                |
+| Pool(concurrency-bounded queue + runner injection)        | ✅   | `living/pool.ts`                   |
+| Verifier(serial fast-fail spec runner)                    | ✅   | `living/verifier.ts`               |
+| Arbiter(纯函数评分 + winner)                              | ✅   | `living/arbiter.ts`                |
+| Spec(N branch + Snapshot 隔离 + LLM 驱动)                 | ✅   | `living/spec.ts`                   |
+| Suggestions(record + accept(git apply / branch) + reject) | ✅   | `living/suggestions.ts`            |
+| CLI(7 subcommands)                                        | ✅   | `cli/cmd/living.ts`                |
+| Server routes(`/living/*` 6 端点)                         | ✅   | `server/routes/instance/living.ts` |
+| 测试(51 cases)                                            | ✅   | `test/living/`                     |
+| Demo 脚本 + README + Blog                                 | ✅   | `script/living-demo.sh` 等         |
 
 ## W5:真并行 N 个 branch(via git worktree)
 
@@ -45,6 +45,7 @@ branch 2 wt:  $TMPDIR/living/<task-id>/branch-2/
 ```
 
 每条 branch:
+
 1. `git worktree add <wt-dir> HEAD` — checkout 同 commit 到独立目录
 2. `Instance.provide({directory: wt-dir}, () => runBranchInside())` — 让 LLM 看到这个新目录
 3. SessionPrompt + LLM 在该目录改文件
@@ -84,34 +85,45 @@ server routes 已经有(`/living/rules`, `/living/suggestions`, `/living/suggest
 ```tsx
 function View({ api }) {
   const theme = () => api.theme.current
-  const rules = createMemo(() => api.state.living.rules())          // 新增 sync state
+  const rules = createMemo(() => api.state.living.rules()) // 新增 sync state
   const suggestions = createMemo(() => api.state.living.suggestions())
   const tasks = createMemo(() => api.state.living.activeTasks())
 
   return (
     <box>
-      <text fg={theme().text}><b>Living</b></text>
+      <text fg={theme().text}>
+        <b>Living</b>
+      </text>
       <For each={rules()}>{(r) => <text fg={theme().textMuted}>• {r.name}</text>}</For>
 
       <Show when={tasks().length > 0}>
-        <text fg={theme().text}><b>Active</b></text>
-        <For each={tasks()}>{(t) => (
-          <box flexDirection="row">
-            <Spinner /><text>{t.ruleName}</text>
-          </box>
-        )}</For>
+        <text fg={theme().text}>
+          <b>Active</b>
+        </text>
+        <For each={tasks()}>
+          {(t) => (
+            <box flexDirection="row">
+              <Spinner />
+              <text>{t.ruleName}</text>
+            </box>
+          )}
+        </For>
       </Show>
 
       <Show when={suggestions().length > 0}>
-        <text fg={theme().success}><b>Suggestions ({suggestions().length})</b></text>
-        <For each={suggestions()}>{(s) => (
-          <box>
-            <text>{s.id.slice(-8)} — {s.diff.split('\n').length} lines</text>
-            <text fg={theme().textMuted}>
-              {s.verifiers.map(v => `${v.name}=${v.pass ? '✓' : '✗'}`).join(' ')}
-            </text>
-          </box>
-        )}</For>
+        <text fg={theme().success}>
+          <b>Suggestions ({suggestions().length})</b>
+        </text>
+        <For each={suggestions()}>
+          {(s) => (
+            <box>
+              <text>
+                {s.id.slice(-8)} — {s.diff.split("\n").length} lines
+              </text>
+              <text fg={theme().textMuted}>{s.verifiers.map((v) => `${v.name}=${v.pass ? "✓" : "✗"}`).join(" ")}</text>
+            </box>
+          )}
+        </For>
       </Show>
     </box>
   )
@@ -239,23 +251,23 @@ dialogue:
 
 ## 优先级总结
 
-| 优先级 | 项 |
-|---|---|
-| **P0**(立即) | W5 真并行 |
-| **P1**(下一个 sprint) | W6 TUI panel,W7 lifecycle |
-| **P2**(再下一个) | W9 dialogue,W8 AST verifier |
-| **P3**(锦上添花) | W10 observability |
+| 优先级                | 项                          |
+| --------------------- | --------------------------- |
+| **P0**(立即)          | W5 真并行                   |
+| **P1**(下一个 sprint) | W6 TUI panel,W7 lifecycle   |
+| **P2**(再下一个)      | W9 dialogue,W8 AST verifier |
+| **P3**(锦上添花)      | W10 observability           |
 
 ## 上游 PR 候选
 
 挑独立性强、可单独 merge 的部分给 opencode upstream:
 
-| 候选 | 理由 | 难度 |
-|---|---|---|
-| `Queue.offerUnsafe` 替换 `void Queue.offer` | bug fix(我已经在自家发现并修了) | 低 |
-| `testEffect + provideTmpdirInstance` 模式文档化 | docs PR,降低新人贡献门槛 | 低 |
-| Server 加 `/living/*` routes | 独立 feature,不影响其他 | 中 |
-| `LivingWatcher` 整套作为 experimental feature | 完整 PR | 高 |
+| 候选                                            | 理由                            | 难度 |
+| ----------------------------------------------- | ------------------------------- | ---- |
+| `Queue.offerUnsafe` 替换 `void Queue.offer`     | bug fix(我已经在自家发现并修了) | 低   |
+| `testEffect + provideTmpdirInstance` 模式文档化 | docs PR,降低新人贡献门槛        | 低   |
+| Server 加 `/living/*` routes                    | 独立 feature,不影响其他         | 中   |
+| `LivingWatcher` 整套作为 experimental feature   | 完整 PR                         | 高   |
 
 最容易拿到 first contribution credit 的就是第一个。
 

@@ -7,10 +7,12 @@ speculation: 3
 timeoutMs: 90000
 debounceMs: 3000
 ---
+
 You are a background optimization agent triggered by a TODO marker.
 
 The user just edited the file: `{{file}}`
 The matched marker line is:
+
 ```
 {{matchedLine}}
 ```

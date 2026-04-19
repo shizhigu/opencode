@@ -22,6 +22,7 @@ import { createStore, produce, reconcile } from "solid-js/store"
 import { useProject } from "@tui/context/project"
 import { useEvent } from "@tui/context/event"
 import { useSDK } from "@tui/context/sdk"
+import { useToast } from "@tui/ui/toast"
 import { Binary } from "@opencode-ai/shared/util/binary"
 import { createSimpleContext } from "./helper"
 import type { Snapshot } from "@/snapshot"
@@ -75,6 +76,37 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       }
       formatter: FormatterStatus[]
       vcs: VcsInfo | undefined
+      living: {
+        rules: Array<{ name: string; agent: string; fileGlob: string; contentIncludes?: string; speculation: number }>
+        activeTasks: Record<
+          string,
+          {
+            taskID: string
+            ruleName: string
+            agent: string
+            targetFile: string
+            speculation: number
+            startedAt: number
+            branches: Record<
+              string,
+              {
+                branchID: string
+                index: number
+                status: "running" | "completed" | "failed" | "cancelled"
+                errorMessage?: string
+              }
+            >
+          }
+        >
+        suggestions: Array<{
+          id: string
+          taskID: string
+          branchID: string
+          diff: string
+          verifiers: Array<{ name: string; pass: boolean; metric?: number }>
+          createdAt: number
+        }>
+      }
     }>({
       provider_next: {
         all: [],
@@ -102,11 +134,17 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       mcp_resource: {},
       formatter: [],
       vcs: undefined,
+      living: {
+        rules: [],
+        activeTasks: {},
+        suggestions: [],
+      },
     })
 
     const event = useEvent()
     const project = useProject()
     const sdk = useSDK()
+    const toast = useToast()
 
     const fullSyncedSessions = new Set<string>()
     let syncedWorkspace = project.workspace.current()
@@ -347,6 +385,129 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           setStore("vcs", { branch: event.properties.branch })
           break
         }
+
+        // ────── Living Spec events ──────
+        case "living.task.spawned": {
+          const p = event.properties as {
+            taskID: string
+            ruleName: string
+            agent: string
+            targetFile: string
+            speculation: number
+          }
+          setStore(
+            "living",
+            "activeTasks",
+            produce((draft) => {
+              draft[p.taskID] = {
+                taskID: p.taskID,
+                ruleName: p.ruleName,
+                agent: p.agent,
+                targetFile: p.targetFile,
+                speculation: p.speculation,
+                startedAt: Date.now(),
+                branches: {},
+              }
+            }),
+          )
+          break
+        }
+
+        case "living.branch.started": {
+          const p = event.properties as { taskID: string; branchID: string; index: number }
+          setStore(
+            "living",
+            "activeTasks",
+            produce((draft) => {
+              const task = draft[p.taskID]
+              if (!task) return
+              task.branches[p.branchID] = {
+                branchID: p.branchID,
+                index: p.index,
+                status: "running",
+              }
+            }),
+          )
+          break
+        }
+
+        case "living.branch.completed": {
+          const p = event.properties as {
+            taskID: string
+            branchID: string
+            status: "completed" | "failed" | "cancelled"
+            errorMessage?: string
+          }
+          setStore(
+            "living",
+            "activeTasks",
+            produce((draft) => {
+              const task = draft[p.taskID]
+              const br = task?.branches[p.branchID]
+              if (!br) return
+              br.status = p.status
+              if (p.errorMessage) br.errorMessage = p.errorMessage
+            }),
+          )
+          break
+        }
+
+        case "living.suggestion.ready": {
+          const p = event.properties as {
+            suggestionID: string
+            taskID: string
+            branchID: string
+            diff: string
+            verifiers: Array<{ name: string; pass: boolean; metric?: number }>
+          }
+          setStore(
+            "living",
+            "suggestions",
+            produce((draft) => {
+              draft.unshift({
+                id: p.suggestionID,
+                taskID: p.taskID,
+                branchID: p.branchID,
+                diff: p.diff,
+                verifiers: p.verifiers,
+                createdAt: Date.now(),
+              })
+            }),
+          )
+          // 弹个 toast 给用户提示有新 suggestion 等 review
+          toast.show({
+            variant: p.verifiers.every((v) => v.pass) ? "success" : "warning",
+            title: "Living suggestion ready",
+            message: `${p.suggestionID.split("_").pop()?.slice(-8)} · ${p.diff.split("\n").length} lines · check sidebar`,
+            duration: 6000,
+          })
+          break
+        }
+
+        case "living.suggestion.responded": {
+          const p = event.properties as { suggestionID: string }
+          setStore(
+            "living",
+            "suggestions",
+            produce((draft) => {
+              const idx = draft.findIndex((s) => s.id === p.suggestionID)
+              if (idx >= 0) draft.splice(idx, 1)
+            }),
+          )
+          break
+        }
+
+        case "living.task.finished": {
+          const p = event.properties as { taskID: string }
+          setStore(
+            "living",
+            "activeTasks",
+            produce((draft) => {
+              delete draft[p.taskID]
+            }),
+          )
+          break
+        }
       }
     })
 
@@ -437,6 +598,24 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
             }),
             sdk.client.provider.auth({ workspace }).then((x) => setStore("provider_auth", reconcile(x.data ?? {}))),
             sdk.client.vcs.get({ workspace }).then((x) => setStore("vcs", reconcile(x.data))),
+            // Living Spec — best-effort, swallow errors so older servers don't break TUI
+            sdk.client.living.rules
+              .list({ workspace })
+              .then((x) => {
+                const rules = (x.data ?? []).map((r: any) => ({
+                  name: r.name,
+                  agent: r.agent,
+                  fileGlob: r.match.fileGlob,
+                  contentIncludes: r.match.contentIncludes,
+                  speculation: r.speculation,
+                }))
+                setStore("living", "rules", reconcile(rules))
+              })
+              .catch(() => {}),
+            sdk.client.living.suggestions
+              .list({ workspace })
+              .then((x) => setStore("living", "suggestions", reconcile((x.data ?? []) as any)))
+              .catch(() => {}),
             project.workspace.sync(),
           ]).then(() => {
             setStore("status", "complete")

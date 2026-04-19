@@ -41,7 +41,7 @@
   "💡 list-items.ts 有 perf 改进
    试了 3 种方案,B(JOIN 重写)最快(800ms→95ms,8x)
    tests 全过,要 review 这个 PR 吗?"
-  
+
   用户 click → 弹 diff → accept/reject
 ```
 
@@ -108,19 +108,20 @@
 
 ### 4.1 复用 vs 新建
 
-| 复用现成 | 新建 |
-|---|---|
-| `file/file-watcher.ts` 的 watcher | `living/watcher.ts` 触发逻辑 |
+| 复用现成                                       | 新建                                   |
+| ---------------------------------------------- | -------------------------------------- |
+| `file/file-watcher.ts` 的 watcher              | `living/watcher.ts` 触发逻辑           |
 | `snapshot/index.ts`(每条 branch 一个 snapshot) | `living/branch.ts` branch 生命周期管理 |
-| `session/` 整套 prompt+processor+llm | `living/spec.ts` speculative 调度 |
-| `agent/` 的内置 explore agent | `living/verifier.ts` 内置 verifier 链 |
-| `bus/` 事件 | `living/notification.ts` UI 通知层 |
+| `session/` 整套 prompt+processor+llm           | `living/spec.ts` speculative 调度      |
+| `agent/` 的内置 explore agent                  | `living/verifier.ts` 内置 verifier 链  |
+| `bus/` 事件                                    | `living/notification.ts` UI 通知层     |
 
 > **决策**:**最大化复用**。snapshot/session/agent 都不动,只在外面套一层"调度+决策"。这意味着主代码改动量小,fork 跟 upstream merge 容易。
 
 ### 4.2 Speculation 边界
 
 **何时 fork**:
+
 - task 类型 ∈ {perf optimization, refactor, bug fix} 且模型主动判定 ambiguous
 - 或用户在注释打 `// TODO: <task description>` 开头
 - 或 user 在 prompt 里加 `--speculate=3`
@@ -132,6 +133,7 @@
 ### 4.3 隔离机制
 
 每条 branch 的隔离借助 opencode 现成的 snapshot:
+
 - `Snapshot.track()` 在 fork 时记当前状态
 - branch 内的所有 edit 写到 worktree(因为 opencode edit tool 直接写 fs),但**只在该 branch session 的 context 中有意义**
 - branch 完成后:`Snapshot.restore(<fork point>)` 恢复 worktree
@@ -139,6 +141,7 @@
 **问题**:如果两条 branch 同时写文件,会冲突。
 
 **解决方案**:
+
 - **Phase 1(MVP)**:**串行执行 N 条 branch**,但每条之间不需要用户介入。这是最稳妥的。
 - **Phase 2(高级)**:每条 branch 跑在独立 worktree(`git worktree add`),物理隔离,真并行。
 
@@ -147,12 +150,14 @@
 ### 4.4 Verifier 设计
 
 内置 verifier 链(顺序执行,fast-fail):
+
 1. **typecheck**:`tsgo --noEmit`(仅相关文件)
 2. **lint**:`oxlint <changed files>`
 3. **test**:跑相关 test 文件(基于 changed file 路径推 test 路径,e.g. `foo.ts` → `foo.test.ts`)
 4. **benchmark**(可选):若 task 是 perf 类,跑 `bench/<...>.bench.ts`
 
 每个 verifier 返回:
+
 ```ts
 { pass: boolean, metric?: number, log: string, durationMs: number }
 ```
@@ -229,16 +234,17 @@ LivingSuggestionTable {
 
 新增 services(`packages/opencode/src/living/`):
 
-| Service | 类型 | 依赖 |
-|---|---|---|
-| `LivingWatcher.Service` | InstanceState | FileWatcher.Service, Bus.Service, Config.Service |
-| `LivingPool.Service` | InstanceState | Session.Service, SessionPrompt.Service, Bus.Service |
-| `LivingSpec.Service` | InstanceState | Snapshot.Service, Bus.Service, LivingPool.Service |
+| Service                  | 类型          | 依赖                                                |
+| ------------------------ | ------------- | --------------------------------------------------- |
+| `LivingWatcher.Service`  | InstanceState | FileWatcher.Service, Bus.Service, Config.Service    |
+| `LivingPool.Service`     | InstanceState | Session.Service, SessionPrompt.Service, Bus.Service |
+| `LivingSpec.Service`     | InstanceState | Snapshot.Service, Bus.Service, LivingPool.Service   |
 | `LivingVerifier.Service` | InstanceState | Format.Service, ChildProcessSpawner, Config.Service |
-| `LivingArbiter.Service` | InstanceState | LivingVerifier.Service |
-| `LivingNotifier.Service` | InstanceState | Bus.Service |
+| `LivingArbiter.Service`  | InstanceState | LivingVerifier.Service                              |
+| `LivingNotifier.Service` | InstanceState | Bus.Service                                         |
 
 **新事件**:
+
 ```
 LivingEvent.TaskSpawned       { taskID, source, agent }
 LivingEvent.BranchStarted     { taskID, branchID, approach }
@@ -250,12 +256,14 @@ LivingEvent.SuggestionAccepted/Rejected
 ## 7. TUI 改动
 
 **最小入侵**:
+
 - 在现有 sidebar(09 章 §11)加一个新 panel `feature-plugins/sidebar/living.tsx`
 - 显示当前活跃 background task 列表(spinner)
 - 显示 pending suggestion 列表
 - 点击 suggestion → 跳转到全屏 diff 预览(复用现有 diff 组件)
 
 **最大入侵(暂不做)**:
+
 - 角落浮动通知层(需要改 opentui 全局 layout)
 
 > **决策**:MVP 用 sidebar panel,简单且复用 99% 现有架构。
@@ -288,17 +296,20 @@ LivingEvent.SuggestionAccepted/Rejected
 ### 8.2 测试基础设施(复用 + 新增)
 
 复用:
+
 - `test/fixture/fixture.ts` 的 `tmpdir({git, config})`
 - `test/lib/effect.ts` 的 `testEffect`
 - `test/fake/` 已有的 fake LLM
 
 新增:
+
 - `test/fake/fake-verifier.ts`:可控制返回 pass/fail + metric
 - `test/fixture/living-fixture.ts`:一键搭"带 living-rules + 触发文件"的 tmpdir
 
 ### 8.3 关键 case 列表(MVP 必须覆盖)
 
 **LivingWatcher**:
+
 - ✅ file change matches rule → emit TaskSpawned
 - ✅ file change matches NO rule → no event
 - ✅ rapid fire 改动 100 次 → debounce 到合理事件数
@@ -306,12 +317,14 @@ LivingEvent.SuggestionAccepted/Rejected
 - ✅ 触发文件被 git ignored → 不响应
 
 **LivingPool**:
+
 - ✅ pool 满 → task 排队
 - ✅ pool 任务超时 → 标 failed,释放槽位
 - ✅ pool dispose → 所有 in-flight task 优雅取消
 - ✅ task 完成 → emit BranchCompleted
 
 **LivingSpec**:
+
 - ✅ N=1 退化为单 branch
 - ✅ N=3 串行跑完,各自 snapshot 互不污染
 - ✅ branch 1 失败,branch 2 成功 → arbiter 选 2
@@ -319,6 +332,7 @@ LivingEvent.SuggestionAccepted/Rejected
 - ✅ 中途 cancel → 清理所有 snapshot
 
 **LivingVerifier**:
+
 - ✅ typecheck 失败 → fast-fail,不跑后面 verifier
 - ✅ test 通过 → 继续 benchmark
 - ✅ verifier 超时 → 标 fail
@@ -326,12 +340,14 @@ LivingEvent.SuggestionAccepted/Rejected
 - ✅ verifier 顺序按配置
 
 **LivingArbiter**:
+
 - ✅ 全 pass + 有 metric:按 metric 排序
 - ✅ 全 pass + 无 metric:按完成时间排序(早的先)
 - ✅ 部分 pass:只考虑 pass 的
 - ✅ tie-breaker:metric 相同选先完成的
 
 **E2E**:
+
 - ✅ 在 fixture repo 写 `// TODO: optimize this query` → suggestion 在 60s 内出现
 - ✅ accept suggestion → diff 应用到 worktree
 - ✅ reject suggestion → diff 丢弃,记录 feedback
@@ -346,19 +362,20 @@ bun run --cwd packages/opencode test test/living/ --watch  # dev
 
 ## 9. 6-7 周 task 拆分
 
-| Week | 内容 | 验收 |
-|---|---|---|
-| W1 | 设计 doc(本文) + 第一个 service skeleton + 5-10 个 unit test | `LivingWatcher` 能监听文件改动 |
-| W2 | LivingWatcher 完整实现 + LivingPool MVP + 集成测试 | 文件改动→排队→spawn 假 task |
-| W3 | LivingSpec(串行 N branch) + Snapshot 隔离 + 8-10 unit test | 假 LLM 出 3 个 diff,3 个 snapshot 互不污染 |
-| W4 | LivingVerifier 链(typecheck/lint/test/bench)+ LivingArbiter + 测试 | 用 fixture 跑通 verifier 选优 |
-| W5 | 串端到端,接 Codex 真 LLM 跑出第一个真 suggestion + TUI sidebar panel | 在 opencode 自身跑出 1 个真 suggestion |
-| W6 | TUI 完善 + accept/reject 流程 + E2E 测试 | demo video 录制 |
-| W7 | 博客 + 上游 PR + 简历 bullet | release v0.1 |
+| Week | 内容                                                                 | 验收                                       |
+| ---- | -------------------------------------------------------------------- | ------------------------------------------ |
+| W1   | 设计 doc(本文) + 第一个 service skeleton + 5-10 个 unit test         | `LivingWatcher` 能监听文件改动             |
+| W2   | LivingWatcher 完整实现 + LivingPool MVP + 集成测试                   | 文件改动→排队→spawn 假 task                |
+| W3   | LivingSpec(串行 N branch) + Snapshot 隔离 + 8-10 unit test           | 假 LLM 出 3 个 diff,3 个 snapshot 互不污染 |
+| W4   | LivingVerifier 链(typecheck/lint/test/bench)+ LivingArbiter + 测试   | 用 fixture 跑通 verifier 选优              |
+| W5   | 串端到端,接 Codex 真 LLM 跑出第一个真 suggestion + TUI sidebar panel | 在 opencode 自身跑出 1 个真 suggestion     |
+| W6   | TUI 完善 + accept/reject 流程 + E2E 测试                             | demo video 录制                            |
+| W7   | 博客 + 上游 PR + 简历 bullet                                         | release v0.1                               |
 
 ## 10. 简历 bullet(目标版本)
 
 > Built **Living Spec**, a continuous-speculative-agent system on top of opencode (open-source coding agent, 40k+ stars):
+>
 > - **Continuous mode**: file-watcher-driven background agents trigger on edits matching configurable rules — no user prompt required.
 > - **Speculative execution**: ambiguous tasks fan out N parallel branches in isolated git snapshots, each driven by an independent LLM session.
 > - **Verifier-based arbitration**: results ranked by typecheck → lint → test → benchmark pipeline; winning branch surfaces as a reviewable PR diff.
@@ -367,14 +384,14 @@ bun run --cwd packages/opencode test test/living/ --watch  # dev
 
 ## 11. 风险登记
 
-| 风险 | 概率 | 影响 | 缓解 |
-|---|---|---|---|
-| Codex API quota / rate limit | 中 | 中 | 默认 N=3 上限,可配 |
-| Snapshot 串行也会改 worktree(影响用户编辑器) | 高 | 高 | branch 跑前 stash,跑后 unstash |
-| 用户编辑器 watcher race(跟 living watcher 抢) | 中 | 中 | living watcher 写入加 marker,自家不响应 |
-| LLM 主动判定 "ambiguous" 太宽松,N 倍 token 烧 | 中 | 中 | 默认保守,只对显式标 TODO 的 trigger |
-| 60-90s latency 对 demo 不爽 | 中 | 低 | demo 时挑小 task |
-| v2 event-sourcing 还没好,我们的事件用啥发 | 低 | 低 | 走 Bus + 自建 SQLite 表,日后再迁 v2 |
+| 风险                                          | 概率 | 影响 | 缓解                                    |
+| --------------------------------------------- | ---- | ---- | --------------------------------------- |
+| Codex API quota / rate limit                  | 中   | 中   | 默认 N=3 上限,可配                      |
+| Snapshot 串行也会改 worktree(影响用户编辑器)  | 高   | 高   | branch 跑前 stash,跑后 unstash          |
+| 用户编辑器 watcher race(跟 living watcher 抢) | 中   | 中   | living watcher 写入加 marker,自家不响应 |
+| LLM 主动判定 "ambiguous" 太宽松,N 倍 token 烧 | 中   | 中   | 默认保守,只对显式标 TODO 的 trigger     |
+| 60-90s latency 对 demo 不爽                   | 中   | 低   | demo 时挑小 task                        |
+| v2 event-sourcing 还没好,我们的事件用啥发     | 低   | 低   | 走 Bus + 自建 SQLite 表,日后再迁 v2     |
 
 ## 12. 不做的事(明确)
 

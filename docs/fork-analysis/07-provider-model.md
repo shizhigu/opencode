@@ -8,28 +8,28 @@ opencode 集成了 17+ 个 AI provider,所有 provider 走同一套 ai SDK,但�
 
 ```ts
 const BUNDLED_PROVIDERS = {
-  "@ai-sdk/anthropic":          () => import("@ai-sdk/anthropic"),
-  "@ai-sdk/openai":             () => import("@ai-sdk/openai"),
-  "@ai-sdk/google":             () => import("@ai-sdk/google"),
-  "@ai-sdk/google-vertex":      () => import("@ai-sdk/google-vertex"),
+  "@ai-sdk/anthropic": () => import("@ai-sdk/anthropic"),
+  "@ai-sdk/openai": () => import("@ai-sdk/openai"),
+  "@ai-sdk/google": () => import("@ai-sdk/google"),
+  "@ai-sdk/google-vertex": () => import("@ai-sdk/google-vertex"),
   "@ai-sdk/google-vertex/anthropic": () => import("@ai-sdk/google-vertex/anthropic"),
-  "@ai-sdk/amazon-bedrock":     () => import("@ai-sdk/amazon-bedrock"),
-  "@ai-sdk/azure":              () => import("@ai-sdk/azure"),
-  "@ai-sdk/mistral":            () => import("@ai-sdk/mistral"),
-  "@ai-sdk/groq":               () => import("@ai-sdk/groq"),
-  "@ai-sdk/cerebras":           () => import("@ai-sdk/cerebras"),
-  "@ai-sdk/cohere":             () => import("@ai-sdk/cohere"),
-  "@ai-sdk/deepinfra":          () => import("@ai-sdk/deepinfra"),
-  "@ai-sdk/togetherai":         () => import("@ai-sdk/togetherai"),
-  "@ai-sdk/perplexity":         () => import("@ai-sdk/perplexity"),
-  "@ai-sdk/xai":                () => import("@ai-sdk/xai"),
-  "@ai-sdk/vercel":             () => import("@ai-sdk/vercel"),
-  "@ai-sdk/alibaba":            () => import("@ai-sdk/alibaba"),
-  "@ai-sdk/openai-compatible":  () => import("@ai-sdk/openai-compatible"),
-  "@ai-sdk/gateway":            () => import("@ai-sdk/gateway"),
+  "@ai-sdk/amazon-bedrock": () => import("@ai-sdk/amazon-bedrock"),
+  "@ai-sdk/azure": () => import("@ai-sdk/azure"),
+  "@ai-sdk/mistral": () => import("@ai-sdk/mistral"),
+  "@ai-sdk/groq": () => import("@ai-sdk/groq"),
+  "@ai-sdk/cerebras": () => import("@ai-sdk/cerebras"),
+  "@ai-sdk/cohere": () => import("@ai-sdk/cohere"),
+  "@ai-sdk/deepinfra": () => import("@ai-sdk/deepinfra"),
+  "@ai-sdk/togetherai": () => import("@ai-sdk/togetherai"),
+  "@ai-sdk/perplexity": () => import("@ai-sdk/perplexity"),
+  "@ai-sdk/xai": () => import("@ai-sdk/xai"),
+  "@ai-sdk/vercel": () => import("@ai-sdk/vercel"),
+  "@ai-sdk/alibaba": () => import("@ai-sdk/alibaba"),
+  "@ai-sdk/openai-compatible": () => import("@ai-sdk/openai-compatible"),
+  "@ai-sdk/gateway": () => import("@ai-sdk/gateway"),
   "@openrouter/ai-sdk-provider": () => import("@openrouter/ai-sdk-provider"),
-  "gitlab-ai-provider":         () => import("gitlab-ai-provider"),
-  "venice-ai-sdk-provider":     () => import("venice-ai-sdk-provider"),
+  "gitlab-ai-provider": () => import("gitlab-ai-provider"),
+  "venice-ai-sdk-provider": () => import("venice-ai-sdk-provider"),
   // GitHub Copilot 用 custom adapter
 }
 ```
@@ -39,6 +39,7 @@ const BUNDLED_PROVIDERS = {
 ## 2. 模型元数据:`models.dev`
 
 `provider/models.ts:122-150` 的 `Data()` lazy:
+
 ```
 1. 检查 ~/.opencode/cache/models.json (5 分钟 TTL)
 2. fallback 到 build-time snapshot models-snapshot.js
@@ -46,6 +47,7 @@ const BUNDLED_PROVIDERS = {
 ```
 
 每个 model schema(`provider/provider.ts:864-878`):
+
 ```ts
 {
   id, providerID,
@@ -66,6 +68,7 @@ const BUNDLED_PROVIDERS = {
 ## 3. 用户自定义层
 
 `opencode.json`:
+
 ```jsonc
 {
   "provider": {
@@ -97,7 +100,7 @@ const BUNDLED_PROVIDERS = {
 ## 4. opencode zen 特殊保护(`provider.ts:163-168`)
 
 ```ts
-const ok = hasKey || Boolean(yield* dep.auth(input.id))
+const ok = hasKey || Boolean(yield * dep.auth(input.id))
 if (!ok) {
   // 未认证情况下,所有 cost.input === 0 的免费模型直接从可见列表移除
   for (const [k, v] of Object.entries(input.models)) {
@@ -106,19 +109,23 @@ if (!ok) {
   }
 }
 ```
+
 防 "未付费用户白嫖免费模型 quota"。
 
 ## 5. 认证体系(`src/auth/`、`src/account/`)
 
 三种 schema(`auth/index.ts`):
+
 ```ts
 Oauth     { type:"oauth", refresh, access, expires, accountId?, enterpriseUrl? }
 Api       { type:"api",   key,   metadata? }
 WellKnown { type:"wellknown", key, token }
 ```
+
 存 `~/.opencode/data/auth.json`,文件权限 `0o600`。
 
 `Provider auth hook`(`provider/auth.ts`):每个 provider 通过 plugin 注册可用的认证方式:
+
 ```ts
 hooks[providerID] = {
   methods: [
@@ -134,35 +141,35 @@ hooks[providerID] = {
 
 这是 1000+ 行的"差异桥"。主要函数:
 
-| 函数 | 干啥 |
-|---|---|
-| `message(msgs, model, opts)` | provider 特定的消息规范化 |
-| `options(model, sessionID, providerOptions)` | 基础 SDK options(promptCacheKey 等) |
-| `smallOptions(model)` | small model 用的精简 options |
-| `variants(model)` | 生成 reasoning_effort 的所有变体配置 |
-| `providerOptions(model, options)` | 把 options 路由到正确的 SDK key |
+| 函数                                                       | 干啥                                               |
+| ---------------------------------------------------------- | -------------------------------------------------- |
+| `message(msgs, model, opts)`                               | provider 特定的消息规范化                          |
+| `options(model, sessionID, providerOptions)`               | 基础 SDK options(promptCacheKey 等)                |
+| `smallOptions(model)`                                      | small model 用的精简 options                       |
+| `variants(model)`                                          | 生成 reasoning_effort 的所有变体配置               |
+| `providerOptions(model, options)`                          | 把 options 路由到正确的 SDK key                    |
 | `temperature(model)` / `topP` / `topK` / `maxOutputTokens` | 默认值(qwen=0.55, claude=undefined, gemini=1.0...) |
 
 ### 6.1 normalizeMessages(各家修复)
 
 `transform.ts:48-214`:
 
-| Provider | 修复 |
-|---|---|
-| **Anthropic / Bedrock** | 去除空内容、过滤空 text/reasoning part |
-| **Claude** | scrub tool call IDs(只保留 `[a-zA-Z0-9_-]`) |
-| **Anthropic** | 重新排:tool-use 必须紧跟 tool-result |
-| **Mistral** | scrub IDs(9 字符必字母数字)、修复 tool→user 序列 |
-| **Interleaved reasoning** | reasoning parts 从 `content[]` 移到 `providerOptions.{anthropic|openai}` 字段 |
+| Provider                  | 修复                                                            |
+| ------------------------- | --------------------------------------------------------------- | ------------- |
+| **Anthropic / Bedrock**   | 去除空内容、过滤空 text/reasoning part                          |
+| **Claude**                | scrub tool call IDs(只保留 `[a-zA-Z0-9_-]`)                     |
+| **Anthropic**             | 重新排:tool-use 必须紧跟 tool-result                            |
+| **Mistral**               | scrub IDs(9 字符必字母数字)、修复 tool→user 序列                |
+| **Interleaved reasoning** | reasoning parts 从 `content[]` 移到 `providerOptions.{anthropic | openai}` 字段 |
 
 ### 6.2 Cache control(`transform.ts:216-265`)
 
 ```ts
 const providerOptions = {
-  anthropic:        { cacheControl:  { type: "ephemeral" } },
-  bedrock:          { cachePoint:    { type: "default" } },
+  anthropic: { cacheControl: { type: "ephemeral" } },
+  bedrock: { cachePoint: { type: "default" } },
   openaiCompatible: { cache_control: { type: "ephemeral" } },
-  alibaba:          { cacheControl:  { type: "ephemeral" } },
+  alibaba: { cacheControl: { type: "ephemeral" } },
 }
 // 给最后 2 个 user msg 和前 2 个 system msg 打 cache 标记
 ```
@@ -171,68 +178,80 @@ const providerOptions = {
 
 每家不同字段:
 
-| 模型族 | 字段 | levels |
-|---|---|---|
-| **GPT-5 (OpenAI/Copilot/Azure)** | `reasoningEffort` | none / minimal / low / medium / high / xhigh |
-| **Claude Opus/Sonnet** | `thinking: {type:"adaptive", display:"summarized"}` + `effort` | low / medium / high / xhigh / max |
-| **Gemini 3** | `thinkingConfig.thinkingLevel` | low / high |
-| **Gemini 2.5** | `thinkingConfig.thinkingBudget` | high / max |
-| **Bedrock Nova** | `reasoningConfig.maxReasoningEffort` | low / medium / high |
+| 模型族                           | 字段                                                           | levels                                       |
+| -------------------------------- | -------------------------------------------------------------- | -------------------------------------------- |
+| **GPT-5 (OpenAI/Copilot/Azure)** | `reasoningEffort`                                              | none / minimal / low / medium / high / xhigh |
+| **Claude Opus/Sonnet**           | `thinking: {type:"adaptive", display:"summarized"}` + `effort` | low / medium / high / xhigh / max            |
+| **Gemini 3**                     | `thinkingConfig.thinkingLevel`                                 | low / high                                   |
+| **Gemini 2.5**                   | `thinkingConfig.thinkingBudget`                                | high / max                                   |
+| **Bedrock Nova**                 | `reasoningConfig.maxReasoningEffort`                           | low / medium / high                          |
 
 > 🧠 **难点**:这个表会随每家 provider 升级再变化,维护成本高。fork 时应该把它**抽象成 capability 描述符**(让 models.dev 包含 `reasoning.field` 和 `reasoning.levels`),而不是硬编码 if-else。
 
 ### 6.4 多模态 fallback(`transform.ts:267-303`)
 
 `unsupportedParts(msgs, model)`:遍历每个 user msg,每个 file/image part 看 `model.capabilities.input[modality]`。**不支持就替换成文本错误**:
+
 ```
 ERROR: Cannot read "X" (this model does not support pdf input).
 ```
+
 这样 LLM 看到错误自己道歉/换方法,不会因为 SDK 报错崩。
 
 ## 7. 特殊 hack(`session/llm.ts`)
 
 ### 7.1 OpenAI OAuth(`llm.ts:97-145`)
+
 - 检测 `item.id === "openai" && info?.type === "oauth"`
 - 把 system prompts 整段塞 `options.instructions`(不作 system msg)
 - `messages` 只发 user/assistant,不发 system
 - 同时强制 `store: false`(OpenAI OAuth 端点要求)
 
 ### 7.2 GitLab Workflow(`llm.ts:233-315`)
+
 仅当 `language instanceof GitLabWorkflowLanguageModel`:
+
 - 注入 `toolExecutor` 回调,让 GitLab 远端 workflow 调本地 tool
 - `sessionPreapprovedTools` = 当前 ruleset 不需 ask 的工具集
 - `approvalHandler` = 异步通过 `permission.ask("workflow_tool_approval", ...)` 询问用户,Effect→Promise 桥接走 `EffectBridge`
 
 ### 7.3 LiteLLM proxy / GitHub Copilot(`llm.ts:204-228`)
+
 检测 `litellmProxy === true || providerID 含 "litellm" || api.id 含 "litellm" || providerID 含 "github-copilot"`:
+
 - 当 message 历史有 tool_call 但当前 tools 为空(典型:压缩中)→ 注入 `_noop` dummy tool 满足 API validation
 - description: "Do not call this tool. It exists only for API compatibility..."
 
 ### 7.4 Bedrock 5xx
+
 依赖 ai SDK 的 `maxRetries` + retry-after 头。opencode 自己的 `session/retry.ts` 在外层兜底。
 
 ## 8. wrapLanguageModel + middleware(`llm.ts:387-401`)
 
 ```ts
 model: wrapLanguageModel({
-  model: language,                       // 真正的 LanguageModelV3
-  middleware: [{
-    specificationVersion: "v3",
-    async transformParams(args) {
-      if (args.type === "stream") {
-        // 在每次调 SDK 之前应用 normalizeMessages
-        args.params.prompt = ProviderTransform.message(args.params.prompt, model, options)
-      }
-      return args.params
+  model: language, // 真正的 LanguageModelV3
+  middleware: [
+    {
+      specificationVersion: "v3",
+      async transformParams(args) {
+        if (args.type === "stream") {
+          // 在每次调 SDK 之前应用 normalizeMessages
+          args.params.prompt = ProviderTransform.message(args.params.prompt, model, options)
+        }
+        return args.params
+      },
     },
-  }],
+  ],
 })
 ```
+
 用 ai SDK 自带的 middleware 机制,而不是 hack `streamText` 调用前的参数。这样 wrap 后的 model 可以传给任何 ai SDK API。
 
 ## 9. cost / usage 跟踪
 
 模型元数据自带 cost(`models.dev`):
+
 ```
 cost: {
   input: 0.003, output: 0.009,                 // $/1k token
@@ -242,6 +261,7 @@ cost: {
 ```
 
 ai SDK 的 stream 完成后给 usage:
+
 ```
 usage: {
   prompt: { total, cacheRead },
@@ -250,11 +270,13 @@ usage: {
 ```
 
 opencode 在 SessionProcessor `finish-step` 事件累积:
+
 ```
 cost = prompt.total*cost.input
      + prompt.cacheRead*cost.cache.read
      + completion.total*cost.output
 ```
+
 存到 `Message.cost` 和 `Message.tokens`。
 
 > 🚀 **创新点**:可以做"会话总成本预测"——在用户发消息前根据当前上下文预估这一轮花费,大手笔时弹确认。
@@ -301,16 +323,16 @@ session.llm.stream({user, model: <Model>, agent, system, messages, tools, abort}
 
 ## 🔍 关键文件索引
 
-| 文件 | 作用 |
-|---|---|
-| `provider/provider.ts` (1700+ 行) | Provider 注册 + getLanguage + 配置合并 |
-| `provider/transform.ts` (1000+ 行) | 各家 provider 适配的核心地 |
-| `provider/models.ts` | models.dev 拉取 + 缓存 |
-| `provider/auth.ts` | provider auth hook + OAuth flow |
-| `auth/index.ts` | 凭证持久化(Oauth/Api/WellKnown) |
-| `account/account.ts` | opencode zen multi-org |
-| `session/llm.ts` (465 行) | streamText 集成 + special hacks |
-| `config/provider.ts` | opencode.json 的 provider schema |
+| 文件                               | 作用                                   |
+| ---------------------------------- | -------------------------------------- |
+| `provider/provider.ts` (1700+ 行)  | Provider 注册 + getLanguage + 配置合并 |
+| `provider/transform.ts` (1000+ 行) | 各家 provider 适配的核心地             |
+| `provider/models.ts`               | models.dev 拉取 + 缓存                 |
+| `provider/auth.ts`                 | provider auth hook + OAuth flow        |
+| `auth/index.ts`                    | 凭证持久化(Oauth/Api/WellKnown)        |
+| `account/account.ts`               | opencode zen multi-org                 |
+| `session/llm.ts` (465 行)          | streamText 集成 + special hacks        |
+| `config/provider.ts`               | opencode.json 的 provider schema       |
 
 ## 🧠 本节难点
 

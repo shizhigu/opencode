@@ -183,6 +183,17 @@ function stateApi(sync: ReturnType<typeof useSync>): TuiPluginApi["state"] {
           error: item.status === "failed" ? item.error : undefined,
         }))
     },
+    living: {
+      rules() {
+        return sync.data.living.rules
+      },
+      activeTasks() {
+        return Object.values(sync.data.living.activeTasks).sort((a, b) => b.startedAt - a.startedAt)
+      },
+      suggestions() {
+        return sync.data.living.suggestions
+      },
+    },
   }
 }
 

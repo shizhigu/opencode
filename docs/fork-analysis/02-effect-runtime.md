@@ -4,11 +4,11 @@ opencode 整套核心是 Effect 4 beta(预发布版)写的,用了一套**自研�
 
 ## 1. 三个层次的 runtime / state
 
-| 抽象 | 文件 | 作用域 |
-|---|---|---|
-| `makeRuntime(svc, layer)` | `src/effect/run-service.ts` | **进程内单例**,所有目录共享 |
-| `InstanceState.make<T>(init)` | `src/effect/instance-state.ts` | **per-directory**,ScopedCache 缓存,自动清理 |
-| `Instance` | `src/project/instance.ts` | **AsyncLocalStorage**,把"当前目录上下文"绑到 Promise/Effect 链 |
+| 抽象                          | 文件                           | 作用域                                                         |
+| ----------------------------- | ------------------------------ | -------------------------------------------------------------- |
+| `makeRuntime(svc, layer)`     | `src/effect/run-service.ts`    | **进程内单例**,所有目录共享                                    |
+| `InstanceState.make<T>(init)` | `src/effect/instance-state.ts` | **per-directory**,ScopedCache 缓存,自动清理                    |
+| `Instance`                    | `src/project/instance.ts`      | **AsyncLocalStorage**,把"当前目录上下文"绑到 Promise/Effect 链 |
 
 > 三者关系:**Service 用 makeRuntime 去 run**,**Service 内部用 InstanceState 持有 per-directory 状态**,**Instance ALS 决定"现在是哪个目录"**。
 
@@ -17,15 +17,19 @@ opencode 整套核心是 Effect 4 beta(预发布版)写的,用了一套**自研�
 ```ts
 export function makeRuntime<I, S, E>(service: Context.Service<I, S>, layer: Layer.Layer<I, E>) {
   let rt: ManagedRuntime.ManagedRuntime<I, E> | undefined
-  const getRuntime = () =>
-    (rt ??= ManagedRuntime.make(Layer.provideMerge(layer, Observability.layer), { memoMap }))
+  const getRuntime = () => (rt ??= ManagedRuntime.make(Layer.provideMerge(layer, Observability.layer), { memoMap }))
   return {
-    runSync, runPromise, runPromiseExit, runFork, runCallback
+    runSync,
+    runPromise,
+    runPromiseExit,
+    runFork,
+    runCallback,
   }
 }
 ```
 
 要点:
+
 - **lazy 初始化**:第一次调用 `runX()` 才装配 ManagedRuntime,后续复用。
 - **共享 `memoMap`**(`src/effect/memo-map.ts`):一个进程内全局的 Layer 去重表,**确保`Config.Service`、`Auth.Service` 等共享依赖只构造一次**。
 - 自动 `provideMerge(Observability.layer)`:每个 Service 都自动接入 OpenTelemetry tracer。
@@ -36,6 +40,7 @@ export function makeRuntime<I, S, E>(service: Context.Service<I, S>, layer: Laye
 ## 3. `InstanceState`(`instance-state.ts`)
 
 形状:
+
 ```ts
 interface InstanceState<A, E, R> {
   cache: ScopedCache<string, A, E, R>      // key = directory
@@ -56,12 +61,14 @@ const make = (init: (ctx: InstanceContext) => Effect<A, E, R | Scope>) =>
 ```
 
 精髓:
+
 - ScopedCache 是 Effect 自带的"每个 key 一个 scope"缓存,scope close 时自动跑 finalizers。
 - key 是 `directory`,从当前 fiber 上的 `InstanceRef` 解出来(`context = (yield* InstanceRef) ?? Instance.current`)。
 - **`Effect.addFinalizer` + `registerDisposer`** 双保险:Service 整体释放时清掉自己的 cache;另外一个 directory 被 dispose 时(比如用户关闭这个项目),全局 disposer 把所有 InstanceState 里这个 dir 的项都 invalidate。
 - `init` 闭包里跑的 effect 可以有 Scope(依赖):比如 watcher、background fiber、daemon 都在 init 里 fork 出来,`InstanceState.make` 自动把它们绑到 cache scope 上,**目录关闭→fiber 自动 interrupt**。这是 opencode 优雅之处。
 
 API:
+
 - `InstanceState.get(state)` → 拿值(首次调用触发 init)
 - `InstanceState.use(state, fn)` / `useEffect(state, fn)` → 等价 map / flatMap
 - `InstanceState.has(state)` → 不触发 init 探测是否已有
@@ -93,11 +100,13 @@ export const Instance = {
 ```
 
 `boot(...)`:
+
 1. 读 `Project.fromDirectory`(扫 `.git` / package manager / opencode.json)→ 拿 `{project, worktree}`
 2. 装进 `InstanceContext = {directory, worktree, project}`
 3. 调用 `init?.()` 在 ALS 内做 setup(典型:启动 fileWatcher、bus subscribers)
 
 `Instance.bind` 是关键(`instance.ts:107-110`):
+
 - 把 `context.use()` 当下值快照
 - 返回的 wrapper 函数被调用时,先 `context.provide(snapshot, ...)` 再调真函数
 - **用法**:把回调传给 native addon(parcel-watcher / node-pty)、setTimeout、EventEmitter 等"会跳出 ALS"的边界,让它们仍然能读到 `Instance.directory`
@@ -107,6 +116,7 @@ export const Instance = {
 ## 5. 三个 runtime 的不同(待 agent 报告确认)
 
 `src/effect/` 里看到 3 个 runtime 文件名:
+
 - `bootstrap-runtime.ts` — 启动期(读配置、装 logger、迁移 DB)
 - `app-runtime.ts` — 应用主 runtime
 - `runtime.ts` — 通用导出
@@ -116,9 +126,11 @@ export const Instance = {
 ## 6. EffectBridge(`session/llm.ts:269` 用)
 
 `bridge.ts` 暴露 `EffectBridge.make()`,提供:
+
 ```ts
-bridge.promise(effect)   // 把 Effect 同步桥接成 Promise
+bridge.promise(effect) // 把 Effect 同步桥接成 Promise
 ```
+
 关键场景:**给 GitLab Workflow 的 native callback 用**。`approvalHandler` 是 native call,内部要等 `permission.ask`(Effect)的结果。Bridge 做的是"在 ALS 边界外把 Effect 跑掉,把 Promise 给回去",同时还配合 `Instance.bind` 让 Effect 内部能读 ALS。
 
 ## 7. observability / logger / cross-spawn-spawner
@@ -195,10 +207,12 @@ export * as Foo from "./foo"   // ← 模块自再导出(替代 namespace)
 Server 进程可以同时 attach 多个 directory(`opencode serve` 起一个,然后远端 N 个客户端各 `opencode attach <url>`,每个客户端可能在不同 cwd)。
 
 每个请求中间件 `InstanceMiddleware`(`server/routes/instance/middleware.ts`)做的是:
+
 - 读请求里的 directory header → `Instance.provide({directory}, () => next())`
 - 整个 hono handler 在该 ALS 下运行
 
 **关键性质**:同一个 makeRuntime 出来的 Service,被两个不同 directory 用,会:
+
 - ManagedRuntime 共享(memoMap)
 - InstanceState 各持各的 cache 项(per-key)
 
@@ -206,19 +220,19 @@ Server 进程可以同时 attach 多个 directory(`opencode serve` 起一个,然
 
 ## 🔍 关键文件索引
 
-| 文件 | 作用 |
-|---|---|
-| `src/effect/run-service.ts` | makeRuntime + attach |
-| `src/effect/instance-state.ts` | InstanceState.make/get/use/invalidate + bind |
-| `src/effect/instance-registry.ts` | 全局 disposer 注册 |
-| `src/effect/instance-ref.ts` | Effect Context 注入位点 |
-| `src/effect/memo-map.ts` | 全局 Layer dedupe 表 |
-| `src/effect/observability.ts` | OpenTelemetry Layer |
-| `src/effect/logger.ts` | Logger Layer |
-| `src/effect/cross-spawn-spawner.ts` | 子进程 spawner 实现 |
-| `src/effect/bridge.ts` | Effect→Promise 桥 |
-| `src/project/instance.ts` | Instance ALS + boot/dispose |
-| `src/util/local-context.ts` | LocalContext (AsyncLocalStorage 包装) |
+| 文件                                | 作用                                         |
+| ----------------------------------- | -------------------------------------------- |
+| `src/effect/run-service.ts`         | makeRuntime + attach                         |
+| `src/effect/instance-state.ts`      | InstanceState.make/get/use/invalidate + bind |
+| `src/effect/instance-registry.ts`   | 全局 disposer 注册                           |
+| `src/effect/instance-ref.ts`        | Effect Context 注入位点                      |
+| `src/effect/memo-map.ts`            | 全局 Layer dedupe 表                         |
+| `src/effect/observability.ts`       | OpenTelemetry Layer                          |
+| `src/effect/logger.ts`              | Logger Layer                                 |
+| `src/effect/cross-spawn-spawner.ts` | 子进程 spawner 实现                          |
+| `src/effect/bridge.ts`              | Effect→Promise 桥                            |
+| `src/project/instance.ts`           | Instance ALS + boot/dispose                  |
+| `src/util/local-context.ts`         | LocalContext (AsyncLocalStorage 包装)        |
 
 ## 🧠 本节难点
 

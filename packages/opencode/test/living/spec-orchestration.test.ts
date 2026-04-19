@@ -18,9 +18,7 @@ import { LivingPool } from "../../src/living/pool"
 import { LivingEvent } from "../../src/living/event"
 import { TaskID, BranchID, RuleName } from "../../src/living/schema"
 
-const livingConfigLayer = ConfigProvider.layer(
-  ConfigProvider.fromUnknown({ OPENCODE_EXPERIMENTAL_LIVING: "true" }),
-)
+const livingConfigLayer = ConfigProvider.layer(ConfigProvider.fromUnknown({ OPENCODE_EXPERIMENTAL_LIVING: "true" }))
 
 const layer = LivingPool.layer.pipe(
   Layer.provideMerge(Bus.layer),

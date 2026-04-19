@@ -34,6 +34,7 @@ opencode 是一个**客户端/服务器分离 + Effect 化核心 + 多前端**�
 ```
 
 关键拓扑特征:
+
 - **Hono 服务器是单一真理源**。所有客户端(TUI、web、desktop、外部 agent via ACP)都走同一套 HTTP+WS API。
 - **TUI 不是单独进程**:`bun dev` 在 worker 线程里跑 server,TUI 在主线程渲染,见 `cli/cmd/tui/worker.ts`。可以用 `bun dev spawn` 把 server 拆出来便于断点调试。
 - **Server 一定能独立 run**:`opencode serve --port 4096` 起一个无头服务,其他客户端 attach。`opencode attach <url>` 是 TUI 远程模式。
@@ -41,6 +42,7 @@ opencode 是一个**客户端/服务器分离 + Effect 化核心 + 多前端**�
 ## 2. CLI 入口与命令家族
 
 `packages/opencode/src/index.ts` 是 yargs 入口,中间件做 3 件事(index.ts:90-153):
+
 1. 初始化 `Log` (本地 dev 默认 DEBUG,否则 INFO)。
 2. 启动 `Heap.start()` 周期性记录堆内存。
 3. 写入 `process.env.AGENT/OPENCODE/OPENCODE_PID` 标记,**然后检测 `Global.Path.data/opencode.db` 是否存在**;不存在就触发 JsonMigration(从老 JSON 历史迁移到 SQLite)。
@@ -99,18 +101,19 @@ opencode 是一个**客户端/服务器分离 + Effect 化核心 + 多前端**�
 
 ## 4. 关键抽象与命名约定
 
-| 抽象 | 定义在 | 一句话 |
-|---|---|---|
-| **Instance** | `src/project/instance.ts` | 一个"打开的目录" → 一组 InstanceState |
-| **Session** | `src/session/session.ts` (813 行) | 一次对话(可 fork、可压缩、可分享) |
-| **Message + Part** | `src/session/message-v2.ts` (1048 行) | Message 是壳,Part 是文本/工具/推理/快照原子单元 |
-| **Agent** | `src/agent/agent.ts` (411 行) | name+prompt+permission+model+mode 的组合体 |
-| **Tool.Def** | `src/tool/tool.ts` | `{id, description, parameters: ZodType, execute}` + 自动包装(参数校验、span、截断) |
-| **Permission.Ruleset** | `src/permission/` | wildcard-match 的允许/询问/拒绝规则列表 |
-| **Bus.Event** | `src/bus/` | 类型化事件,所有跨服务通信走它 |
-| **InstanceState** | `src/effect/instance-state.ts` | 每个目录一份的 ScopedCache |
+| 抽象                   | 定义在                                | 一句话                                                                             |
+| ---------------------- | ------------------------------------- | ---------------------------------------------------------------------------------- |
+| **Instance**           | `src/project/instance.ts`             | 一个"打开的目录" → 一组 InstanceState                                              |
+| **Session**            | `src/session/session.ts` (813 行)     | 一次对话(可 fork、可压缩、可分享)                                                  |
+| **Message + Part**     | `src/session/message-v2.ts` (1048 行) | Message 是壳,Part 是文本/工具/推理/快照原子单元                                    |
+| **Agent**              | `src/agent/agent.ts` (411 行)         | name+prompt+permission+model+mode 的组合体                                         |
+| **Tool.Def**           | `src/tool/tool.ts`                    | `{id, description, parameters: ZodType, execute}` + 自动包装(参数校验、span、截断) |
+| **Permission.Ruleset** | `src/permission/`                     | wildcard-match 的允许/询问/拒绝规则列表                                            |
+| **Bus.Event**          | `src/bus/`                            | 类型化事件,所有跨服务通信走它                                                      |
+| **InstanceState**      | `src/effect/instance-state.ts`        | 每个目录一份的 ScopedCache                                                         |
 
 **ID 体系**(`src/id/`、`src/session/schema.ts`):
+
 - `SessionID` / `MessageID` / `PartID` / `PermissionID` 都用 ULID 衍生。
 - `SessionID.descending()` 让新 session 排在前面、`PartID.ascending()` 让 part 按写入顺序排。这是个聪明的"用 ID 自身排序就够"的小优化。
 
@@ -130,6 +133,7 @@ opencode 没有 DI 容器,而是**Effect Layer + ALS**组合:
 ## 6. 三种 ID 边界:全局 / 工作区 / 实例
 
 服务器中间件有三层(`src/server/server.ts:36-71`):
+
 1. `GlobalRoutes` — 跨工作区的"控制平面"接口,例如 account、版本检查。
 2. `ControlPlaneRoutes` — 工作区(`Workspace`)级别接口。
 3. `InstanceRoutes` — 单个目录/项目实例的接口(session、tool、agent CRUD 都在这里)。
@@ -138,12 +142,12 @@ opencode 没有 DI 容器,而是**Effect Layer + ALS**组合:
 
 ## 7. 文件系统约定
 
-| 路径 | 内容 |
-|---|---|
-| `Global.Path.data` (e.g. `~/Library/Application Support/opencode/`) | 全局 SQLite、迁移标记、计划文件、缓存 |
-| `<repo>/.opencode/` | 项目级配置:`opencode.jsonc`、自定义 `agent/`、`command/`、`skill/`、`plugins/`、`tool/`、`themes/`、`tui.json` |
-| `~/.config/opencode/` | XDG 用户级配置(同样可以放 agent/skill 等) |
-| `<repo>/AGENTS.md` 系列 | 项目自描述(opencode 自己也用) |
+| 路径                                                                | 内容                                                                                                           |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `Global.Path.data` (e.g. `~/Library/Application Support/opencode/`) | 全局 SQLite、迁移标记、计划文件、缓存                                                                          |
+| `<repo>/.opencode/`                                                 | 项目级配置:`opencode.jsonc`、自定义 `agent/`、`command/`、`skill/`、`plugins/`、`tool/`、`themes/`、`tui.json` |
+| `~/.config/opencode/`                                               | XDG 用户级配置(同样可以放 agent/skill 等)                                                                      |
+| `<repo>/AGENTS.md` 系列                                             | 项目自描述(opencode 自己也用)                                                                                  |
 
 > 🚀 **创新观察**: opencode **没有跨项目的"用户记忆"概念**(我们正在用的 Claude Code 那套 `~/.claude/projects/.../memory/MEMORY.md` 在它这里完全不存在)。这是 fork 后立刻可以做的一个新维度。
 

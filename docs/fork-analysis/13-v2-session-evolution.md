@@ -4,14 +4,15 @@
 
 ## 1. 现状盘点
 
-| 文件 | 行数 | 完成度 |
-|---|---|---|
-| `v2/session-event.ts` | 458 | ✅ 完整事件类型 + Schema 校验 |
-| `v2/session-entry.ts` | 219 | ✅ 完整数据模型(User/Synthetic/Assistant/Compaction) |
-| `v2/session-entry-stepper.ts` | 261 | ✅ 纯 immer 状态机(memory adapter) |
-| `v2/session.ts` | 69 | ⚠️ Service stub,`create()`/`prompt()` 都 throw "Not implemented",仅 `fromID` 走 v1 桥接 |
+| 文件                          | 行数 | 完成度                                                                                  |
+| ----------------------------- | ---- | --------------------------------------------------------------------------------------- |
+| `v2/session-event.ts`         | 458  | ✅ 完整事件类型 + Schema 校验                                                           |
+| `v2/session-entry.ts`         | 219  | ✅ 完整数据模型(User/Synthetic/Assistant/Compaction)                                    |
+| `v2/session-entry-stepper.ts` | 261  | ✅ 纯 immer 状态机(memory adapter)                                                      |
+| `v2/session.ts`               | 69   | ⚠️ Service stub,`create()`/`prompt()` 都 throw "Not implemented",仅 `fromID` 走 v1 桥接 |
 
 数据库侧:
+
 - `SessionEntryTable`(已经在 v1 schema 里)等着接收 entries
 - `EventTable` + `event_sequence`(`sync/`)是基础事件存储
 
@@ -20,6 +21,7 @@
 ## 2. SessionEvent 全集(`v2/session-event.ts`)
 
 事件总数 ~22 种:
+
 ```
 Prompt                    用户发了一条消息
 Synthetic                 系统注入(如 task tool 完成后的"summarize and continue")
@@ -40,6 +42,7 @@ Compacted                 一次压缩完成
 ## 3. SessionEntry(投影后的数据)
 
 `v2/session-entry.ts` 的 4 类:
+
 ```ts
 User { id, type:"user", text, files?, agents?, time:{created} }
 Synthetic { id, type:"synthetic", text, time:{created} }
@@ -122,16 +125,17 @@ function stepWith(adapter, event):
 
 ## 5. v2 vs v1 的关系
 
-| 维度 | v1 | v2(目标) |
-|---|---|---|
-| 真理 | DB 行 | EventTable + projection |
-| 写入 | 直接 update SQL | append-only event |
-| 重水 | SQL query | replayAll(events) |
-| 时间旅行 | 不支持 | 支持(replay 到任意 seq) |
-| 实时同步 | Bus event(同一进程) | 任意客户端订阅 events 重建 |
-| 多客户端协作 | 难(需要 fence) | 自然(都消费同一事件流) |
+| 维度         | v1                  | v2(目标)                   |
+| ------------ | ------------------- | -------------------------- |
+| 真理         | DB 行               | EventTable + projection    |
+| 写入         | 直接 update SQL     | append-only event          |
+| 重水         | SQL query           | replayAll(events)          |
+| 时间旅行     | 不支持              | 支持(replay 到任意 seq)    |
+| 实时同步     | Bus event(同一进程) | 任意客户端订阅 events 重建 |
+| 多客户端协作 | 难(需要 fence)      | 自然(都消费同一事件流)     |
 
 当前实现:**v1 是主体,v2 是 schema/状态机就位但 Service 层未通**。预期的迁移路径:
+
 1. SessionPrompt.runLoop 里**写**:同时写 v1 表 + 发 SessionEvent.run(...)
 2. SessionPrompt 的**读**侧:可选切到从 SessionEntryTable replay
 3. UI 侧:通过 SyncEvent SSE 直接订阅,本地 stepWith 即得最新状态
@@ -153,17 +157,17 @@ function stepWith(adapter, event):
 
 ```ts
 // v2/session.ts:38-61
-const create = Effect.fn("Session.create")(function*(_input) {
+const create = Effect.fn("Session.create")(function* (_input) {
   throw new Error("Not implemented")
 })
 
-const prompt = Effect.fn("Session.prompt")(function*(_input) {
+const prompt = Effect.fn("Session.prompt")(function* (_input) {
   throw new Error("Not implemented")
 })
 
-const fromID = Effect.fn("Session.fromID")(function*(id) {
-  const match = yield* session.get(id)        // ← 还是走 v1
-  return fromV1(match)                         // ← 用 fromV1 转换器
+const fromID = Effect.fn("Session.fromID")(function* (id) {
+  const match = yield* session.get(id) // ← 还是走 v1
+  return fromV1(match) // ← 用 fromV1 转换器
 })
 ```
 
@@ -172,12 +176,14 @@ const fromID = Effect.fn("Session.fromID")(function*(id) {
 ## 8. 与 sync/ 的关系
 
 `sync/index.ts` 的 `SyncEvent`(见 10 章 §5)其实就是 v2 的事件载体:
+
 ```
 SessionEvent.Event(纯类型) → SyncEvent.run(...)(写 EventTable + Bus + GlobalBus)
                           → projector(写 SQL 缓存视图)
 ```
 
 只要 v2 Service 把 `prompt()` 实现成"调 ai SDK + 把每个 ai SDK event 翻译成 SessionEvent + SyncEvent.run()",剩下的:
+
 - SQL 表自动同步(projector)
 - Bus 自动 fan-out
 - TUI 客户端通过 SSE 拿 event,本地 stepWith,自然得最新状态
@@ -186,14 +192,14 @@ SessionEvent.Event(纯类型) → SyncEvent.run(...)(写 EventTable + Bus + Glob
 
 ## 🔍 关键文件索引
 
-| 文件 | 行数 | 作用 |
-|---|---|---|
-| `v2/session.ts` | 69 | Service stub |
-| `v2/session-entry.ts` | 219 | Entry 数据模型 + fromEvent 工厂 |
-| `v2/session-entry-stepper.ts` | 261 | 纯 reducer + memory adapter |
-| `v2/session-event.ts` | 458 | 事件 union 完整定义 + Match |
-| `session/session.sql.ts` 中 SessionEntryTable | — | DB 表已 ready |
-| `sync/index.ts` | 278 | SyncEvent.define / run / replay 基础设施 |
+| 文件                                          | 行数 | 作用                                     |
+| --------------------------------------------- | ---- | ---------------------------------------- |
+| `v2/session.ts`                               | 69   | Service stub                             |
+| `v2/session-entry.ts`                         | 219  | Entry 数据模型 + fromEvent 工厂          |
+| `v2/session-entry-stepper.ts`                 | 261  | 纯 reducer + memory adapter              |
+| `v2/session-event.ts`                         | 458  | 事件 union 完整定义 + Match              |
+| `session/session.sql.ts` 中 SessionEntryTable | —    | DB 表已 ready                            |
+| `sync/index.ts`                               | 278  | SyncEvent.define / run / replay 基础设施 |
 
 ## 🧠 本节难点
 
@@ -220,6 +226,7 @@ SessionEvent.Event(纯类型) → SyncEvent.run(...)(写 EventTable + Bus + Glob
 ## 与 fork roadmap 的关系
 
 如果把 fork 简化成一句话:**完成 v2 + 在它之上做 memory / multi-agent 创新**。理由:
+
 - v2 是"基建":没它,memory(检索历史)和 multi-agent(并行 agent 同步)都很别扭。
 - 完成 v2 = 真正读懂 opencode 全部核心 = 你拿出去贡献顶级项目的"门票"。
 - 完成 v2 之后,memory/multi-agent 创新只需在事件流上加 hook,不动主循环。

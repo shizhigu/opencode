@@ -19,6 +19,7 @@
 ```
 
 特性:
+
 - ID 用 `SessionID.descending(...)`,新 session 排在前面。
 - `parentID` 让 session 形成树:subagent task 创建子 session,**用户可在 UI 看到嵌套链**。
 - `time.compacting` 是 sentinel:正在压缩时不能写新消息。
@@ -91,38 +92,48 @@ HTTP POST /session/{id}/message
 
 `session/processor.ts` (619 行)。每一个 ai SDK 流出的事件都被 `handleEvent` 翻译成一次 Part 写入 + Bus 发布:
 
-| ai SDK event | Processor 行为 |
-|---|---|
-| `start` | 切换 `SessionStatus = busy` |
-| `text-start` / `text-delta` / `text-end` | 维护 `ctx.currentText`, deltas 走 `updatePartDelta` |
-| `reasoning-start/delta/end` | 用 `reasoningMap` 多块并存(支持 Claude 多 reasoning 段) |
-| `tool-input-start/delta/end` | 创建 ToolPart(status=pending),累积 input |
-| `tool-call` | ToolPart→running;**触发 doom-loop 检测**(连续 3 次同名+同输入 → 询问用户) |
-| `tool-result` | `completeToolCall(output)` → ToolPart→completed |
-| `tool-error` | `failToolCall` → ToolPart→error |
-| `start-step` | `snapshot.track()` 在工具执行前打 git snapshot |
-| `finish-step` | 累积 cost/tokens |
-| `finish` / `error` | 收尾 |
+| ai SDK event                             | Processor 行为                                                            |
+| ---------------------------------------- | ------------------------------------------------------------------------- |
+| `start`                                  | 切换 `SessionStatus = busy`                                               |
+| `text-start` / `text-delta` / `text-end` | 维护 `ctx.currentText`, deltas 走 `updatePartDelta`                       |
+| `reasoning-start/delta/end`              | 用 `reasoningMap` 多块并存(支持 Claude 多 reasoning 段)                   |
+| `tool-input-start/delta/end`             | 创建 ToolPart(status=pending),累积 input                                  |
+| `tool-call`                              | ToolPart→running;**触发 doom-loop 检测**(连续 3 次同名+同输入 → 询问用户) |
+| `tool-result`                            | `completeToolCall(output)` → ToolPart→completed                           |
+| `tool-error`                             | `failToolCall` → ToolPart→error                                           |
+| `start-step`                             | `snapshot.track()` 在工具执行前打 git snapshot                            |
+| `finish-step`                            | 累积 cost/tokens                                                          |
+| `finish` / `error`                       | 收尾                                                                      |
 
 整个 stream 的 wrapper(`processor.ts:555-588`):
+
 ```ts
-yield* stream.pipe(
-  Stream.tap(handleEvent),
-  Stream.takeUntil(() => ctx.needsCompaction),
-  Stream.runDrain,
-).pipe(
-  Effect.onInterrupt(() => Effect.gen(function* () {
-    aborted = true
-    if (!ctx.assistantMessage.error) yield* halt(new DOMException("Aborted","AbortError"))
-  })),
-  Effect.catchCauseIf((c) => !Cause.hasInterruptsOnly(c), c => Effect.fail(Cause.squash(c))),
-  Effect.retry(SessionRetry.policy({ parse, set: status.set })),  // ★
-  Effect.catch(halt),
-  Effect.ensuring(cleanup()),
-)
+yield *
+  stream
+    .pipe(
+      Stream.tap(handleEvent),
+      Stream.takeUntil(() => ctx.needsCompaction),
+      Stream.runDrain,
+    )
+    .pipe(
+      Effect.onInterrupt(() =>
+        Effect.gen(function* () {
+          aborted = true
+          if (!ctx.assistantMessage.error) yield* halt(new DOMException("Aborted", "AbortError"))
+        }),
+      ),
+      Effect.catchCauseIf(
+        (c) => !Cause.hasInterruptsOnly(c),
+        (c) => Effect.fail(Cause.squash(c)),
+      ),
+      Effect.retry(SessionRetry.policy({ parse, set: status.set })), // ★
+      Effect.catch(halt),
+      Effect.ensuring(cleanup()),
+    )
 ```
 
 `cleanup()` 是关键:在中断/超时/失败任意路径都会跑(`processor.ts:463-521`),处理:
+
 1. 未结的快照
 2. 未结的文本/reasoning Part 标完成
 3. **等所有 tool call 250ms**(给短任务最后一次完成机会)
@@ -140,25 +151,30 @@ yield* stream.pipe(
 ## 6. 中断 / 取消 / 重试
 
 ### 6.1 中断
+
 - API: `POST /:sessionID/abort` → `SessionPrompt.cancel(sid)` → `SessionRunState.cancel(sid)` → `Effect.interrupt`。
 - AbortSignal 透传到 tool ctx(`bash.ts:496-518` 用 `Effect.raceAll([handle.exitCode, abort, timeout])`,abort 触发 → SIGTERM → 3 秒后 SIGKILL)。
 
 ### 6.2 重试 (`session/retry.ts`)
+
 **只在 stream 整体失败时触发,工具内不重试**。
 
 判定可重试(`retry.ts:54-104`):
+
 - `ContextOverflowError` → 不重试,改走 compaction
 - `APIError` 5xx 或 `isRetryable === true` → 重试
 - 关键字匹配 `rate limit / too many requests / overloaded / exhausted / unavailable` → 重试
 - `FreeUsageLimitError` → 不重试,显示升级提示
 
 退避(`retry.ts:21-52`):
+
 - 优先用 `Retry-After` / `retry-after-ms` 头
 - 否则指数 `2000 * 2^(attempt-1)`,无头时 cap 30s
 
 每次重试发布 `status.set({type:"retry", attempt, message, next})`,UI 显示倒计时。
 
 ### 6.3 Reasoning(thinking)
+
 独立 `reasoningMap[id]`:Claude Opus 一次 step 可以发多块 reasoning,每块独立累积。`reasoning-end` 时 `text` 可能被替换为最终 text(provider 把流式 redacted 成完整版本)。
 
 ## 7. 一次性 JSON 响应 vs 流
@@ -170,6 +186,7 @@ yield* stream.pipe(
 ## 8. v1 vs v2 (`src/v2/`)
 
 `src/v2/session.ts` 目前是**未实现的 Service 骨架**:
+
 ```ts
 const create = Effect.fn("Session.create")(function*(_input) { throw new Error("Not implemented") })
 const prompt = Effect.fn("Session.prompt")(function*(_input) { throw new Error("Not implemented") })
@@ -177,6 +194,7 @@ const fromID = ... 走 v1 兼容
 ```
 
 但 `src/v2/session-entry-stepper.ts` 是真东西:
+
 - `SessionEntry.Entry` = 持久化的事件单元(User/Assistant/Synthetic/Compaction)
 - `stepWith(adapter, event)` = **从事件流增量重建 assistant 状态**(纯 immer 的 produce,无副作用)
 - 已支持的事件:`prompt / synthetic / step.started / step.ended / text.* / tool.input.* / tool.called / tool.success / tool.error / reasoning.* / retried / compacted`
@@ -188,6 +206,7 @@ const fromID = ... 走 v1 兼容
 ## 9. 与多 agent 的接缝
 
 `runLoop` 里的 task 系统(`prompt.ts:550-716` 的 `executeTask`):
+
 - 每个 subagent 任务被打成 `SubtaskPart`,主循环看到就 dispatch 出去。
 - subagent 自己用一个**独立的子 session**(parentID = 主 session ID)。
 - subagent 默认被禁 `task` 和 `todowrite`(防递归 + 防分歧 todo)。
@@ -197,20 +216,20 @@ const fromID = ... 走 v1 兼容
 
 ## 🔍 关键文件索引
 
-| 文件 | 作用 |
-|---|---|
-| `session/prompt.ts:1276-1294` | `prompt()` 入口 |
-| `session/prompt.ts:1305-1533` | `runLoop()` 主循环 |
-| `session/prompt.ts:550-716` | `executeTask()` subagent 调度 |
-| `session/processor.ts:216-461` | `handleEvent()` 事件状态机 |
-| `session/processor.ts:463-521` | `cleanup()` |
-| `session/processor.ts:555-588` | stream + retry + cleanup pipeline |
-| `session/llm.ts:72-465` | ai SDK streamText 集成、provider 适配 |
-| `session/retry.ts` | 重试策略 |
-| `session/run-state.ts:76-84` | cancel 实现 |
-| `session/message-v2.ts:357-450` | Message/Part 类型完整定义 |
-| `session/compaction.ts:137-364` | 自动压缩 |
-| `v2/session-entry-stepper.ts` | event-sourced 状态重建 |
+| 文件                            | 作用                                  |
+| ------------------------------- | ------------------------------------- |
+| `session/prompt.ts:1276-1294`   | `prompt()` 入口                       |
+| `session/prompt.ts:1305-1533`   | `runLoop()` 主循环                    |
+| `session/prompt.ts:550-716`     | `executeTask()` subagent 调度         |
+| `session/processor.ts:216-461`  | `handleEvent()` 事件状态机            |
+| `session/processor.ts:463-521`  | `cleanup()`                           |
+| `session/processor.ts:555-588`  | stream + retry + cleanup pipeline     |
+| `session/llm.ts:72-465`         | ai SDK streamText 集成、provider 适配 |
+| `session/retry.ts`              | 重试策略                              |
+| `session/run-state.ts:76-84`    | cancel 实现                           |
+| `session/message-v2.ts:357-450` | Message/Part 类型完整定义             |
+| `session/compaction.ts:137-364` | 自动压缩                              |
+| `v2/session-entry-stepper.ts`   | event-sourced 状态重建                |
 
 ## 🧠 本节难点
 

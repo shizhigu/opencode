@@ -19,9 +19,7 @@ import * as CrossSpawnSpawner from "../../src/effect/cross-spawn-spawner"
 import { LivingWatcher } from "../../src/living/watcher"
 import { LivingEvent } from "../../src/living/event"
 
-const livingConfigLayer = ConfigProvider.layer(
-  ConfigProvider.fromUnknown({ OPENCODE_EXPERIMENTAL_LIVING: "true" }),
-)
+const livingConfigLayer = ConfigProvider.layer(ConfigProvider.fromUnknown({ OPENCODE_EXPERIMENTAL_LIVING: "true" }))
 
 const node = CrossSpawnSpawner.defaultLayer
 // provideMerge keeps Bus + AppFileSystem in the resulting layer's service set,
