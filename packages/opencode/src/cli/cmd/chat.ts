@@ -43,6 +43,8 @@ import {
   renderAssistantHeader,
   userPrompt,
   renderStatusFooter,
+  renderSlashHint,
+  slashCompleter,
   SPINNER_FRAMES,
 } from "./chat-render"
 import { InstallationVersion } from "../../installation/version"
@@ -431,6 +433,7 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     output: process.stdout,
     terminal: process.stdin.isTTY ?? false,
     historySize: 200,
+    completer: slashCompleter,
   })
 
   let rlClosed = false
@@ -500,6 +503,8 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
       tokens: tokens > 0 ? tokens : undefined,
     })
     if (footer) UI.println(footer)
+    const hint = renderSlashHint()
+    if (hint) UI.println(hint)
   }
 
   while (true) {

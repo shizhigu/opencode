@@ -51,16 +51,35 @@ function lerpRGB(a: [number, number, number], b: [number, number, number], t: nu
 }
 
 /**
- * Apply a horizontal color gradient across a string. Each character gets
- * its own foreground color interpolated between the two endpoints. Used
- * for the brand logo so it shimmers a bit.
+ * Apply a horizontal color gradient across a string with N stops.
+ * Each character interpolates within whichever pair of stops it falls
+ * between. With N=2 this is identical to a simple linear gradient.
  */
-export function gradient(text: string, from: [number, number, number], to: [number, number, number]): string {
-  if (!isTTY()) return text
+export function gradient(text: string, stops: Array<[number, number, number]>): string {
+  if (!isTTY() || stops.length === 0) return text
+  if (stops.length === 1) return fg24(...stops[0]) + text + RESET
   const chars = [...text]
   const n = Math.max(1, chars.length - 1)
-  return chars.map((ch, i) => fg24(...lerpRGB(from, to, i / n)) + ch).join("") + RESET
+  const segs = stops.length - 1
+  return (
+    chars
+      .map((ch, i) => {
+        const t = i / n
+        const seg = Math.min(segs - 1, Math.floor(t * segs))
+        const local = t * segs - seg
+        return fg24(...lerpRGB(stops[seg], stops[seg + 1], local)) + ch
+      })
+      .join("") + RESET
+  )
 }
+
+/** Logo color palette (forest → sun → ember). */
+const LOGO_GRADIENT: Array<[number, number, number]> = [
+  [0x46, 0x84, 0x32], // #468432  deep moss
+  [0x9a, 0xd8, 0x72], // #9AD872  light leaf
+  [0xff, 0xef, 0x91], // #FFEF91  pale yellow
+  [0xff, 0xa0, 0x2e], // #FFA02E  orange
+]
 
 // ────────────────────────── markdown renderer ──────────────────────────
 
@@ -199,38 +218,40 @@ export function renderBanner(input: { version: string; sessionID: string; model?
   const tip = pickTip()
   const W = 64
 
+  // Border tint: brand color, but use the leaf shade so the box visually
+  // ties into the logo gradient.
+  const BORDER = `\x1b[38;2;154;216;114m` // #9AD872 leaf
   const lines: string[] = []
-  // Top border
-  lines.push(`${C.brand}╭${"─".repeat(W)}╮${RESET}`)
-  lines.push(`${C.brand}│${" ".repeat(W)}│${RESET}`)
+  lines.push(`${BORDER}╭${"─".repeat(W)}╮${RESET}`)
+  lines.push(`${BORDER}│${" ".repeat(W)}│${RESET}`)
 
   // Gradient logo, centered
   for (const logoLine of LOGO_LINES) {
     const padTotal = W - logoLine.length
     const padLeft = Math.max(0, Math.floor(padTotal / 2))
     const padRight = Math.max(0, padTotal - padLeft)
-    const grad = gradient(logoLine, [120, 200, 255], [255, 150, 220])
-    lines.push(`${C.brand}│${RESET}${" ".repeat(padLeft)}${grad}${" ".repeat(padRight)}${C.brand}│${RESET}`)
+    const grad = gradient(logoLine, LOGO_GRADIENT)
+    lines.push(`${BORDER}│${RESET}${" ".repeat(padLeft)}${grad}${" ".repeat(padRight)}${BORDER}│${RESET}`)
   }
   // Subtitle under logo
   const subtitle = `chat · ${input.version}`
   const subPad = Math.max(0, Math.floor((W - subtitle.length) / 2))
   lines.push(
-    `${C.brand}│${RESET}${" ".repeat(subPad)}${C.dim}${subtitle}${RESET}${" ".repeat(W - subPad - subtitle.length)}${C.brand}│${RESET}`,
+    `${BORDER}│${RESET}${" ".repeat(subPad)}${C.dim}${subtitle}${RESET}${" ".repeat(W - subPad - subtitle.length)}${BORDER}│${RESET}`,
   )
-  lines.push(`${C.brand}│${" ".repeat(W)}│${RESET}`)
+  lines.push(`${BORDER}│${" ".repeat(W)}│${RESET}`)
 
   // Meta rows: ⚡ session, 🧠 model, 📁 cwd
   const rowFmt = (icon: string, label: string, value: string) => {
     const labelStyled = `${icon}  ${C.dim}${label.padEnd(8)}${RESET}${C.brand}·${RESET} ${value}`
     const visible = stripAnsi(labelStyled)
     const pad = Math.max(0, W - visible.length - 4)
-    return `${C.brand}│${RESET}  ${labelStyled}${" ".repeat(pad)}${C.brand}│${RESET}`
+    return `${BORDER}│${RESET}  ${labelStyled}${" ".repeat(pad)}${BORDER}│${RESET}`
   }
   lines.push(rowFmt("⚡", "session", `${C.cyan}${sessionShort}${RESET}`))
   lines.push(rowFmt("🧠", "model", `${C.model}${input.model ?? "(default)"}${RESET}`))
   lines.push(rowFmt("📁", "cwd", `${C.sand}${cwd}${RESET}`))
-  lines.push(`${C.brand}│${" ".repeat(W)}│${RESET}`)
+  lines.push(`${BORDER}│${" ".repeat(W)}│${RESET}`)
 
   // Tip
   const tipStr = `✨  ${C.dim}tip${RESET}     ${C.brand}·${RESET} ${C.warn}${tip}${RESET}`
@@ -242,17 +263,17 @@ export function renderBanner(input: { version: string; sessionID: string; model?
     tipFinal = `✨  ${C.dim}tip${RESET}     ${C.brand}·${RESET} ${C.warn}${truncated}${RESET}`
   }
   const tipPad = Math.max(0, W - stripAnsi(tipFinal).length - 4)
-  lines.push(`${C.brand}│${RESET}  ${tipFinal}${" ".repeat(tipPad)}${C.brand}│${RESET}`)
-  lines.push(`${C.brand}│${" ".repeat(W)}│${RESET}`)
+  lines.push(`${BORDER}│${RESET}  ${tipFinal}${" ".repeat(tipPad)}${BORDER}│${RESET}`)
+  lines.push(`${BORDER}│${" ".repeat(W)}│${RESET}`)
 
   // Hotkey hint at bottom
   const hotkeys = `${C.dim}/help · /clear · /id · /exit  ${C.brand}·${C.dim}  ${C.warn}^C${C.dim} cancel · ${C.warn}^D${C.dim} quit${RESET}`
   const hkPad = Math.max(0, W - stripAnsi(hotkeys).length - 4)
-  lines.push(`${C.brand}│${RESET}  ${hotkeys}${" ".repeat(hkPad)}${C.brand}│${RESET}`)
-  lines.push(`${C.brand}│${" ".repeat(W)}│${RESET}`)
+  lines.push(`${BORDER}│${RESET}  ${hotkeys}${" ".repeat(hkPad)}${BORDER}│${RESET}`)
+  lines.push(`${BORDER}│${" ".repeat(W)}│${RESET}`)
 
   // Bottom border
-  lines.push(`${C.brand}╰${"─".repeat(W)}╯${RESET}`)
+  lines.push(`${BORDER}╰${"─".repeat(W)}╯${RESET}`)
   return lines.join("\n")
 }
 
@@ -269,6 +290,37 @@ export function renderAssistantHeader(input: { agent: string; modelID: string })
 export function userPrompt(continuation = false): string {
   if (!isTTY()) return continuation ? "… " : "» "
   return continuation ? `${C.dim}… ${RESET}` : `${C.user}❯ ${RESET}`
+}
+
+/** Available slash commands — single source of truth for hint + completer. */
+export const SLASH_COMMANDS: ReadonlyArray<{ name: string; help: string }> = [
+  { name: "/help", help: "show this list" },
+  { name: "/clear", help: "start a fresh session" },
+  { name: "/id", help: "print current session ID" },
+  { name: "/exit", help: "leave the REPL" },
+  { name: "/quit", help: "leave the REPL" },
+]
+
+/**
+ * Dim hint line printed under the status footer. Always-visible reminder
+ * of available slash commands so users don't need to remember /help.
+ */
+export function renderSlashHint(): string {
+  if (!isTTY()) return ""
+  const visible = SLASH_COMMANDS.filter((c) => c.name !== "/quit").map((c) => c.name)
+  return `${C.dim}${C.brand}/${C.dim} type ${visible.join(" · ")}  ${C.brand}·${C.dim}  Tab completes${RESET}`
+}
+
+/**
+ * readline `completer` callback — completes /<prefix> against
+ * SLASH_COMMANDS. When the buffer is just "/", returns the full list so
+ * the user sees options on the first Tab.
+ */
+export function slashCompleter(line: string): [string[], string] {
+  if (!line.startsWith("/")) return [[], line]
+  const all = SLASH_COMMANDS.map((c) => c.name)
+  const hits = all.filter((c) => c.startsWith(line))
+  return [hits.length ? hits : all, line]
 }
 
 /**
