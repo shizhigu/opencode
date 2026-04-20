@@ -29,6 +29,9 @@
 import type { Argv } from "yargs"
 import readline from "readline"
 import { EOL } from "os"
+import fs from "fs"
+import path from "path"
+import os from "os"
 import { cmd } from "./cmd"
 import { UI } from "../ui"
 import { bootstrap } from "../bootstrap"
@@ -45,6 +48,7 @@ import {
   renderStatusFooter,
   slashCompleter,
   renderSlashDropdown,
+  renderAtDropdown,
   matchSlashCommands,
   renderHelp,
   renderWelcome,
@@ -427,9 +431,30 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     input: process.stdin,
     output: process.stdout,
     terminal: process.stdin.isTTY ?? false,
-    historySize: 200,
+    historySize: 500,
     completer: slashCompleter,
   })
+
+  // ── Persistent history ──────────────────────────────────────────────
+  // readline keeps history in memory per-process. Load from a file so
+  // ↑/↓ and Ctrl+R work across sessions, and write new lines back.
+  const HISTORY_FILE = path.join(os.homedir(), ".opencode", "chat_history")
+  try {
+    fs.mkdirSync(path.dirname(HISTORY_FILE), { recursive: true })
+    const prev = fs.readFileSync(HISTORY_FILE, "utf8").split("\n").filter(Boolean)
+    // readline expects most-recent-first.
+    ;(rl as unknown as { history: string[] }).history = prev.slice(-500).reverse()
+  } catch {
+    /* first run or file unreadable — fine */
+  }
+  const saveHistoryLine = (line: string) => {
+    if (!line || line.startsWith("/")) return // slash commands skipped — noise
+    try {
+      fs.appendFileSync(HISTORY_FILE, line + "\n")
+    } catch {
+      /* disk full / permission — silently skip */
+    }
+  }
 
   // ── Live slash-command dropdown with arrow navigation ───────────────
   //
@@ -442,10 +467,14 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
   // Implementation note: we override readline's internal `_ttyWrite` so
   // we can swallow ↑/↓/Enter/Esc when the dropdown is open without them
   // reaching readline's own history / submission handlers.
-  let dropdownOpen = false
+  // Unified dropdown state — single popup that's either slash or @-file
+  // based on what the cursor is sitting on. Only one active at a time.
+  type DropdownMode =
+    | { kind: "none" }
+    | { kind: "slash"; matches: ReturnType<typeof matchSlashCommands>; highlight: number }
+    | { kind: "at"; matches: string[]; highlight: number; token: string; tokenStart: number }
+  let dropdownMode: DropdownMode = { kind: "none" }
   let dropdownHeight = 0
-  let dropdownMatches: ReturnType<typeof matchSlashCommands> = []
-  let dropdownHighlight = 0
 
   const eraseDropdown = () => {
     if (!process.stdout.isTTY || dropdownHeight === 0) return
@@ -456,9 +485,12 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
   }
 
   const repaintDropdown = () => {
-    if (!process.stdout.isTTY) return
+    if (!process.stdout.isTTY || dropdownMode.kind === "none") return
     eraseDropdown()
-    const { lines, height } = renderSlashDropdown(dropdownMatches, dropdownHighlight)
+    const { lines, height } =
+      dropdownMode.kind === "slash"
+        ? renderSlashDropdown(dropdownMode.matches, dropdownMode.highlight)
+        : renderAtDropdown(dropdownMode.matches, dropdownMode.highlight)
     process.stdout.write("\x1b[s")
     process.stdout.write("\n")
     for (const ln of lines) process.stdout.write(ln + "\n")
@@ -466,21 +498,94 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     dropdownHeight = height
   }
 
-  const updateDropdownFromBuffer = () => {
-    const buf = (rl as unknown as { line?: string }).line ?? ""
-    if (!buf.startsWith("/")) {
-      if (dropdownOpen) {
-        eraseDropdown()
-        dropdownOpen = false
-        dropdownMatches = []
-        dropdownHighlight = 0
+  // File completion — glob the @-token against cwd relative paths.
+  // Cheap: reads the current directory tree up to a bounded depth.
+  const MAX_FILE_MATCHES = 20
+  const fileWalkCache: { ts: number; files: string[] } = { ts: 0, files: [] }
+  const loadFiles = (): string[] => {
+    const now = Date.now()
+    if (now - fileWalkCache.ts < 5000 && fileWalkCache.files.length > 0) return fileWalkCache.files
+    const root = process.cwd()
+    const files: string[] = []
+    const walk = (dir: string, rel: string, depth: number) => {
+      if (depth > 4 || files.length > 2000) return
+      let entries: fs.Dirent[] = []
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true })
+      } catch {
+        return
       }
+      for (const e of entries) {
+        if (e.name.startsWith(".") || e.name === "node_modules") continue
+        const child = path.join(dir, e.name)
+        const childRel = rel ? `${rel}/${e.name}` : e.name
+        if (e.isDirectory()) walk(child, childRel, depth + 1)
+        else files.push(childRel)
+      }
+    }
+    walk(root, "", 0)
+    fileWalkCache.ts = now
+    fileWalkCache.files = files
+    return files
+  }
+  const matchAtFiles = (token: string): string[] => {
+    const t = token.toLowerCase()
+    const all = loadFiles()
+    const hits = all.filter((p) => p.toLowerCase().includes(t))
+    // Sort: exact prefix first, then basename-prefix, then substring.
+    hits.sort((a, b) => {
+      const aP = a.toLowerCase().startsWith(t) ? 0 : path.basename(a).toLowerCase().startsWith(t) ? 1 : 2
+      const bP = b.toLowerCase().startsWith(t) ? 0 : path.basename(b).toLowerCase().startsWith(t) ? 1 : 2
+      return aP - bP || a.localeCompare(b)
+    })
+    return hits.slice(0, MAX_FILE_MATCHES)
+  }
+
+  const updateDropdownFromBuffer = () => {
+    const rli = rl as unknown as { line?: string; cursor?: number }
+    const buf = rli.line ?? ""
+    const cur = rli.cursor ?? buf.length
+
+    // Slash: buffer starts with /
+    if (buf.startsWith("/")) {
+      const prevH = dropdownMode.kind === "slash" ? dropdownMode.highlight : 0
+      const matches = matchSlashCommands(buf)
+      dropdownMode = { kind: "slash", matches, highlight: Math.min(prevH, Math.max(0, matches.length - 1)) }
+      repaintDropdown()
       return
     }
-    dropdownMatches = matchSlashCommands(buf)
-    dropdownHighlight = Math.min(dropdownHighlight, Math.max(0, dropdownMatches.length - 1))
-    dropdownOpen = true
-    repaintDropdown()
+
+    // @-file: find the last @token containing the cursor.
+    // Walk back from cursor looking for @ before whitespace.
+    let tokenStart = -1
+    for (let i = cur - 1; i >= 0; i--) {
+      const ch = buf[i]
+      if (ch === "@") {
+        tokenStart = i
+        break
+      }
+      if (/\s/.test(ch)) break
+    }
+    if (tokenStart >= 0) {
+      const token = buf.slice(tokenStart + 1, cur)
+      const prevH = dropdownMode.kind === "at" ? dropdownMode.highlight : 0
+      const matches = matchAtFiles(token)
+      dropdownMode = {
+        kind: "at",
+        matches,
+        highlight: Math.min(prevH, Math.max(0, matches.length - 1)),
+        token,
+        tokenStart,
+      }
+      repaintDropdown()
+      return
+    }
+
+    // Nothing triggered — close.
+    if (dropdownMode.kind !== "none") {
+      eraseDropdown()
+      dropdownMode = { kind: "none" }
+    }
   }
 
   if (process.stdin.isTTY) {
@@ -493,35 +598,47 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     const rli = rl as unknown as RlInternal
     const original = rli._ttyWrite.bind(rli)
     rli._ttyWrite = (s, k) => {
-      if (dropdownOpen && dropdownMatches.length > 0) {
+      if (dropdownMode.kind !== "none" && dropdownMode.matches.length > 0) {
         const name = k?.name
         if (name === "up") {
-          dropdownHighlight = (dropdownHighlight - 1 + dropdownMatches.length) % dropdownMatches.length
+          const m = dropdownMode
+          m.highlight = (m.highlight - 1 + m.matches.length) % m.matches.length
           repaintDropdown()
           return
         }
         if (name === "down") {
-          dropdownHighlight = (dropdownHighlight + 1) % dropdownMatches.length
+          const m = dropdownMode
+          m.highlight = (m.highlight + 1) % m.matches.length
           repaintDropdown()
           return
         }
         if (name === "return") {
-          // Insert highlighted command into buffer + let readline submit.
-          const chosen = dropdownMatches[dropdownHighlight]
-          rli.line = chosen.name
-          rli.cursor = chosen.name.length
-          eraseDropdown()
-          dropdownOpen = false
-          dropdownMatches = []
-          dropdownHighlight = 0
-          rli._refreshLine()
-          return original(s, k) // submit
+          if (dropdownMode.kind === "slash") {
+            const chosen = dropdownMode.matches[dropdownMode.highlight]
+            rli.line = chosen.name
+            rli.cursor = chosen.name.length
+            eraseDropdown()
+            dropdownMode = { kind: "none" }
+            rli._refreshLine()
+            return original(s, k) // submit
+          } else if (dropdownMode.kind === "at") {
+            // Replace the @-token with the selected file path; stay in the
+            // buffer so the user can keep typing their request.
+            const chosen = dropdownMode.matches[dropdownMode.highlight]
+            const before = rli.line.slice(0, dropdownMode.tokenStart)
+            const after = rli.line.slice(rli.cursor)
+            const replacement = `@${chosen}`
+            rli.line = before + replacement + after
+            rli.cursor = before.length + replacement.length
+            eraseDropdown()
+            dropdownMode = { kind: "none" }
+            rli._refreshLine()
+            return
+          }
         }
         if (name === "escape") {
           eraseDropdown()
-          dropdownOpen = false
-          dropdownMatches = []
-          dropdownHighlight = 0
+          dropdownMode = { kind: "none" }
           return
         }
       }
@@ -607,6 +724,7 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     if (raw === null) break
     const trimmed = raw.trim()
     if (trimmed.length === 0) continue
+    saveHistoryLine(trimmed)
 
     if (trimmed.startsWith("/")) {
       const [head, ...rest] = trimmed.split(/\s+/)

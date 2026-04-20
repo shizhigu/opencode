@@ -432,8 +432,24 @@ export function renderSlashDropdown(
     }
     return `  ${C.brand}${m.name.padEnd(nameW)}${RESET}  ${C.dim}${m.help}${RESET}`
   })
-  // Optional one-line footer hint
   lines.push(`  ${C.dim}↑/↓ navigate · enter to pick · esc dismiss${RESET}`)
+  return { lines, height: lines.length }
+}
+
+/**
+ * Render the @-file-completion dropdown. Same visual shape as the slash
+ * dropdown so users learn one navigation idiom.
+ */
+export function renderAtDropdown(
+  matches: string[],
+  highlight: number,
+): { lines: string[]; height: number } {
+  if (matches.length === 0) return { lines: [`  ${C.dim}no file matches${RESET}`], height: 1 }
+  const lines = matches.map((p, i) => {
+    if (i === highlight) return `${C.bgWarn}  ${p.padEnd(60)}${RESET}`
+    return `  ${C.brand}${p}${RESET}`
+  })
+  lines.push(`  ${C.dim}↑/↓ navigate · enter to insert · esc dismiss${RESET}`)
   return { lines, height: lines.length }
 }
 
