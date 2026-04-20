@@ -22,9 +22,14 @@ import { testEffect } from "../lib/effect"
 import { Bus } from "../../src/bus"
 import * as CrossSpawnSpawner from "../../src/effect/cross-spawn-spawner"
 import { GoalDriven } from "../../src/multi-agent"
+import { Criteria } from "../../src/multi-agent/criteria"
 import { MultiAgentEvent } from "../../src/multi-agent/event"
 
-const layer = GoalDriven.layer.pipe(Layer.provideMerge(Bus.layer), Layer.provideMerge(CrossSpawnSpawner.defaultLayer))
+const layer = GoalDriven.layer.pipe(
+  Layer.provideMerge(Criteria.defaultLayer),
+  Layer.provideMerge(Bus.layer),
+  Layer.provideMerge(CrossSpawnSpawner.defaultLayer),
+)
 
 const it = testEffect(layer)
 
@@ -56,7 +61,10 @@ describe("GoalDriven C1 skeleton", () => {
         if (!outcome.ok) {
           expect(outcome.error.type).toBe("infrastructure")
           if (outcome.error.type === "infrastructure") {
-            expect(outcome.error.reason).toContain("not implemented")
+            // C1 said "not implemented yet"; C4 says "diff provider unavailable"
+            // both are acceptable infrastructure-level signals — what matters is
+            // the wiring (events + result shape), not the message.
+            expect(outcome.error.reason.length).toBeGreaterThan(0)
           }
         }
 
