@@ -815,6 +815,43 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
             UI.println(`${isCur}${PA.dim}${short}${PA.reset}  ${title}`)
           }
           UI.empty()
+          UI.println(`${PA.dim}/resume <id-prefix> to switch · current: ${sessionID.split("_").pop()?.slice(0, 12)}${PA.reset}`)
+        } catch (err) {
+          UI.error(friendlyError(err))
+        }
+        continue
+      }
+      if (c === "/resume") {
+        if (!arg) {
+          UI.println(`${PA.dim}usage: /resume <id-prefix>  (try /sessions first)${PA.reset}`)
+          continue
+        }
+        try {
+          const res = await sdk.session.list()
+          const all = (res.data ?? []).filter((s) => !s.parentID)
+          // Match against full id, the short suffix, or the title.
+          const want = arg.toLowerCase()
+          const hits = all.filter((s) => {
+            const short = (s.id.split("_").pop() ?? "").toLowerCase()
+            return s.id.toLowerCase().includes(want) || short.startsWith(want) || (s.title ?? "").toLowerCase().includes(want)
+          })
+          if (hits.length === 0) {
+            UI.println(`${PA.warn}no session matches "${arg}"${PA.reset}`)
+            continue
+          }
+          if (hits.length > 1) {
+            UI.println(`${PA.warn}ambiguous: ${hits.length} sessions match "${arg}"${PA.reset}`)
+            for (const s of hits.slice(0, 5)) {
+              const short = s.id.split("_").pop()?.slice(0, 12) ?? s.id
+              UI.println(`  ${PA.dim}${short}${PA.reset}  ${s.title ?? "(untitled)"}`)
+            }
+            UI.println(`${PA.dim}narrow the prefix${PA.reset}`)
+            continue
+          }
+          const target = hits[0]
+          sessionID = target.id
+          approxChars = 0 // reset our local counter; we don't have history-token counts
+          UI.println(`${PA.brand}↳ resumed${PA.reset}  ${PA.dim}${target.id.split("_").pop()?.slice(0, 12)}${PA.reset}  ${target.title ?? "(untitled)"}`)
         } catch (err) {
           UI.error(friendlyError(err))
         }

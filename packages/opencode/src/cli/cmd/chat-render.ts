@@ -333,6 +333,7 @@ export const SLASH_COMMANDS: ReadonlyArray<{ name: string; help: string }> = [
   { name: "/model", help: "list models · /model <name> to switch" },
   { name: "/agent", help: "list agents · /agent <name> to switch" },
   { name: "/sessions", help: "list recent sessions in this project" },
+  { name: "/resume", help: "/resume <id-prefix> — switch to a past session" },
   { name: "/welcome", help: "tour: what this REPL can do" },
   { name: "/exit", help: "leave the REPL" },
   { name: "/quit", help: "leave the REPL" },
