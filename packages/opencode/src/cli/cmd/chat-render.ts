@@ -16,34 +16,44 @@ import { UI } from "../ui"
 const RESET = UI.Style.TEXT_NORMAL
 const isTTY = () => process.stdout.isTTY === true
 
-// ────────────────────────── brand palette (256-color) ──────────────────────────
+// ────────────────────────── brand palette ──────────────────────────
 //
-// Picked to play nice on both dark and light terminals; pastel-leaning so
-// nothing feels like a 2003 IRC client.
-const C = {
-  dim: "\x1b[38;5;60m",
-  brand: "\x1b[38;5;75m",
-  brandBold: "\x1b[1m\x1b[38;5;75m",
-  model: "\x1b[38;5;141m",
-  ok: "\x1b[38;5;151m",
-  warn: "\x1b[38;5;215m",
-  err: "\x1b[38;5;210m",
-  user: "\x1b[1m\x1b[38;5;183m",
-  sand: "\x1b[38;5;223m",
-  cyan: "\x1b[38;5;87m",
-  pink: "\x1b[38;5;213m",
-  bgBrand: "\x1b[48;5;75m\x1b[38;5;235m",
-  bgUser: "\x1b[48;5;183m\x1b[38;5;235m",
-  bgErr: "\x1b[48;5;210m\x1b[38;5;235m",
-  reset: RESET,
+// 4-stop forest sequence — every visible color in the chat REPL maps
+// into this palette. Semantic names below are aliases so callers don't
+// have to think about hex.
+//
+//   #468432  moss      — dim / borders / meta
+//   #9AD872  leaf      — success / brand / multi-agent
+//   #FFEF91  pollen    — info / highlight / code-chip text
+//   #FFA02E  ember     — warn / action / errors / user
+//
+const fg24 = (r: number, g: number, b: number) => `\x1b[38;2;${r};${g};${b}m`
+const bg24 = (r: number, g: number, b: number) => `\x1b[48;2;${r};${g};${b}m`
+
+const PALETTE = {
+  moss:   [0x46, 0x84, 0x32] as [number, number, number],
+  leaf:   [0x9a, 0xd8, 0x72] as [number, number, number],
+  pollen: [0xff, 0xef, 0x91] as [number, number, number],
+  ember:  [0xff, 0xa0, 0x2e] as [number, number, number],
 }
 
-/**
- * 24-bit color helpers. Used for the logo gradient — all modern terminals
- * (iTerm2, Terminal.app, Alacritty, kitty, wezterm, Windows Terminal) speak
- * truecolor so this is widely supported.
- */
-const fg24 = (r: number, g: number, b: number) => `\x1b[38;2;${r};${g};${b}m`
+const C = {
+  // semantic aliases (forest palette only)
+  dim:        fg24(...PALETTE.moss),
+  brand:      fg24(...PALETTE.leaf),
+  brandBold:  `\x1b[1m${fg24(...PALETTE.leaf)}`,
+  model:      fg24(...PALETTE.pollen),
+  ok:         fg24(...PALETTE.leaf),
+  warn:       fg24(...PALETTE.ember),
+  err:        `\x1b[1m${fg24(...PALETTE.ember)}`,
+  user:       `\x1b[1m${fg24(...PALETTE.ember)}`,
+  sand:       fg24(...PALETTE.pollen),
+  hi:         `\x1b[1m${fg24(...PALETTE.pollen)}`,    // bright highlight (yellow bold)
+  // backgrounds — pair with a dark text so glyphs stay legible
+  bgBrand:    `${bg24(...PALETTE.leaf)}\x1b[38;5;235m`,
+  bgWarn:     `${bg24(...PALETTE.ember)}\x1b[38;5;235m`,
+  reset: RESET,
+}
 
 /** Linearly interpolate between two RGB triplets at t∈[0,1]. */
 function lerpRGB(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
@@ -220,10 +230,9 @@ export function renderBanner(input: { version: string; sessionID: string; model?
 
   // Border tint: brand color, but use the leaf shade so the box visually
   // ties into the logo gradient.
-  const BORDER = `\x1b[38;2;154;216;114m` // #9AD872 leaf
   const lines: string[] = []
-  lines.push(`${BORDER}╭${"─".repeat(W)}╮${RESET}`)
-  lines.push(`${BORDER}│${" ".repeat(W)}│${RESET}`)
+  lines.push(`${C.brand}╭${"─".repeat(W)}╮${RESET}`)
+  lines.push(`${C.brand}│${" ".repeat(W)}│${RESET}`)
 
   // Gradient logo, centered
   for (const logoLine of LOGO_LINES) {
@@ -231,27 +240,27 @@ export function renderBanner(input: { version: string; sessionID: string; model?
     const padLeft = Math.max(0, Math.floor(padTotal / 2))
     const padRight = Math.max(0, padTotal - padLeft)
     const grad = gradient(logoLine, LOGO_GRADIENT)
-    lines.push(`${BORDER}│${RESET}${" ".repeat(padLeft)}${grad}${" ".repeat(padRight)}${BORDER}│${RESET}`)
+    lines.push(`${C.brand}│${RESET}${" ".repeat(padLeft)}${grad}${" ".repeat(padRight)}${C.brand}│${RESET}`)
   }
   // Subtitle under logo
   const subtitle = `chat · ${input.version}`
   const subPad = Math.max(0, Math.floor((W - subtitle.length) / 2))
   lines.push(
-    `${BORDER}│${RESET}${" ".repeat(subPad)}${C.dim}${subtitle}${RESET}${" ".repeat(W - subPad - subtitle.length)}${BORDER}│${RESET}`,
+    `${C.brand}│${RESET}${" ".repeat(subPad)}${C.dim}${subtitle}${RESET}${" ".repeat(W - subPad - subtitle.length)}${C.brand}│${RESET}`,
   )
-  lines.push(`${BORDER}│${" ".repeat(W)}│${RESET}`)
+  lines.push(`${C.brand}│${" ".repeat(W)}│${RESET}`)
 
   // Meta rows: ⚡ session, 🧠 model, 📁 cwd
   const rowFmt = (icon: string, label: string, value: string) => {
     const labelStyled = `${icon}  ${C.dim}${label.padEnd(8)}${RESET}${C.brand}·${RESET} ${value}`
     const visible = stripAnsi(labelStyled)
     const pad = Math.max(0, W - visible.length - 4)
-    return `${BORDER}│${RESET}  ${labelStyled}${" ".repeat(pad)}${BORDER}│${RESET}`
+    return `${C.brand}│${RESET}  ${labelStyled}${" ".repeat(pad)}${C.brand}│${RESET}`
   }
-  lines.push(rowFmt("⚡", "session", `${C.cyan}${sessionShort}${RESET}`))
+  lines.push(rowFmt("⚡", "session", `${C.hi}${sessionShort}${RESET}`))
   lines.push(rowFmt("🧠", "model", `${C.model}${input.model ?? "(default)"}${RESET}`))
   lines.push(rowFmt("📁", "cwd", `${C.sand}${cwd}${RESET}`))
-  lines.push(`${BORDER}│${" ".repeat(W)}│${RESET}`)
+  lines.push(`${C.brand}│${" ".repeat(W)}│${RESET}`)
 
   // Tip
   const tipStr = `✨  ${C.dim}tip${RESET}     ${C.brand}·${RESET} ${C.warn}${tip}${RESET}`
@@ -263,17 +272,17 @@ export function renderBanner(input: { version: string; sessionID: string; model?
     tipFinal = `✨  ${C.dim}tip${RESET}     ${C.brand}·${RESET} ${C.warn}${truncated}${RESET}`
   }
   const tipPad = Math.max(0, W - stripAnsi(tipFinal).length - 4)
-  lines.push(`${BORDER}│${RESET}  ${tipFinal}${" ".repeat(tipPad)}${BORDER}│${RESET}`)
-  lines.push(`${BORDER}│${" ".repeat(W)}│${RESET}`)
+  lines.push(`${C.brand}│${RESET}  ${tipFinal}${" ".repeat(tipPad)}${C.brand}│${RESET}`)
+  lines.push(`${C.brand}│${" ".repeat(W)}│${RESET}`)
 
   // Hotkey hint at bottom
   const hotkeys = `${C.dim}/help · /clear · /id · /exit  ${C.brand}·${C.dim}  ${C.warn}^C${C.dim} cancel · ${C.warn}^D${C.dim} quit${RESET}`
   const hkPad = Math.max(0, W - stripAnsi(hotkeys).length - 4)
-  lines.push(`${BORDER}│${RESET}  ${hotkeys}${" ".repeat(hkPad)}${BORDER}│${RESET}`)
-  lines.push(`${BORDER}│${" ".repeat(W)}│${RESET}`)
+  lines.push(`${C.brand}│${RESET}  ${hotkeys}${" ".repeat(hkPad)}${C.brand}│${RESET}`)
+  lines.push(`${C.brand}│${" ".repeat(W)}│${RESET}`)
 
   // Bottom border
-  lines.push(`${BORDER}╰${"─".repeat(W)}╯${RESET}`)
+  lines.push(`${C.brand}╰${"─".repeat(W)}╯${RESET}`)
   return lines.join("\n")
 }
 
@@ -324,6 +333,25 @@ export function slashCompleter(line: string): [string[], string] {
 }
 
 /**
+ * Render the slash dropdown popup that appears live under the prompt
+ * as the user types `/`. Returns the multi-line string (does NOT print
+ * — the caller draws + erases at the right cursor positions).
+ */
+export function renderSlashDropdown(prefix: string): { lines: string[]; height: number } {
+  const matches =
+    prefix === "/"
+      ? SLASH_COMMANDS.slice()
+      : SLASH_COMMANDS.filter((c) => c.name.startsWith(prefix))
+  if (matches.length === 0) {
+    const line = `  ${C.dim}no command matches ${C.warn}${prefix}${RESET}`
+    return { lines: [line], height: 1 }
+  }
+  const nameW = Math.max(...matches.map((m) => m.name.length))
+  const lines = matches.map((m) => `  ${C.brand}${m.name.padEnd(nameW)}${RESET}  ${C.dim}${m.help}${RESET}`)
+  return { lines, height: lines.length }
+}
+
+/**
  * Bottom status footer — model · session · cwd with optional hint. Designed
  * to be rerenderable: a single line of fixed structure that can be cleared
  * and reprinted as state changes.
@@ -339,7 +367,7 @@ export function renderStatusFooter(input: {
   const cwd = abbreviateHome(input.cwd)
   const sessionShort = (input.sessionID.split("_").pop() ?? input.sessionID).slice(0, 12)
   const parts: string[] = []
-  parts.push(`${C.brand}⚡${RESET} ${C.cyan}${sessionShort}${RESET}`)
+  parts.push(`${C.brand}⚡${RESET} ${C.hi}${sessionShort}${RESET}`)
   if (input.model) parts.push(`${C.model}${input.model}${RESET}`)
   parts.push(`${C.dim}${cwd}${RESET}`)
   if (input.tokens !== undefined) {
@@ -376,25 +404,34 @@ export function statusBullet(state: "running" | "ok" | "error" | "info" = "info"
 /** Per-tool color so eyes can track which tool ran what. */
 export function toolColor(toolID: string): string {
   if (!isTTY()) return ""
+  // Mapping into the 4-color palette via {bold, regular} variants so we
+  // still get distinguishable shades despite only 4 hues.
+  //   ember bold (bash)        ─ shouts "dangerous"
+  //   ember reg (edit/write)   ─ mutating
+  //   pollen bold (read/lsp)   ─ deep information
+  //   pollen reg (glob/grep…)  ─ shallow information
+  //   leaf bold (task/skill)   ─ delegation
+  //   leaf reg (multi-agent)   ─ harness tools
+  //   moss (todowrite/q)       ─ meta / planning
   const map: Record<string, string> = {
-    bash: C.err,           // dangerous → red
-    edit: C.warn,          // mutating → orange
+    bash: C.err,
+    edit: C.warn,
     write: C.warn,
     apply_patch: C.warn,
     multiedit: C.warn,
-    read: C.cyan,          // information → cyan
-    glob: C.cyan,
-    grep: C.cyan,
-    codesearch: C.cyan,
-    websearch: C.cyan,
-    webfetch: C.cyan,
-    lsp: C.cyan,
-    task: C.pink,          // delegation → pink
-    skill: C.pink,
-    todowrite: C.brand,    // meta
-    speculate: C.model,    // multi-agent → lavender
-    living_accept: C.model,
-    goal_driven: C.model,
+    read: C.hi,
+    lsp: C.hi,
+    glob: C.model,
+    grep: C.model,
+    codesearch: C.model,
+    websearch: C.model,
+    webfetch: C.model,
+    task: C.brandBold,
+    skill: C.brandBold,
+    speculate: C.brand,
+    living_accept: C.brand,
+    goal_driven: C.brand,
+    todowrite: C.dim,
     question: C.warn,
   }
   return map[toolID] ?? C.brandBold

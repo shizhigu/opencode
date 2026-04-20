@@ -43,8 +43,8 @@ import {
   renderAssistantHeader,
   userPrompt,
   renderStatusFooter,
-  renderSlashHint,
   slashCompleter,
+  renderSlashDropdown,
   SPINNER_FRAMES,
 } from "./chat-render"
 import { InstallationVersion } from "../../installation/version"
@@ -436,10 +436,55 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     completer: slashCompleter,
   })
 
+  // ── Live slash-command dropdown ─────────────────────────────────────
+  // When the user types `/`, render a popup of matching commands one
+  // line below the cursor. Repaint after every keystroke (debounced via
+  // queueMicrotask so we read rl.line AFTER readline finishes
+  // updating it).
+  //
+  // The dropdown is purely visual; selection is still by typing the
+  // command + Enter (or Tab-completion via the completer above). Arrow
+  // navigation could be added later but would need taking over readline's
+  // own arrow handling, which fights its history feature.
+  let dropdownHeight = 0
+  const eraseDropdown = () => {
+    if (dropdownHeight === 0 || !process.stdout.isTTY) return
+    // Save cursor, drop to first dropdown line, clear from there to
+    // end of screen, restore cursor.
+    process.stdout.write("\x1b[s")
+    process.stdout.write("\n")
+    process.stdout.write("\x1b[J")
+    process.stdout.write("\x1b[u")
+    dropdownHeight = 0
+  }
+  const drawDropdown = (prefix: string) => {
+    if (!process.stdout.isTTY) return
+    eraseDropdown()
+    const { lines, height } = renderSlashDropdown(prefix)
+    process.stdout.write("\x1b[s") // save cursor (still on prompt line)
+    process.stdout.write("\n")
+    for (const ln of lines) {
+      process.stdout.write(ln + "\n")
+    }
+    process.stdout.write("\x1b[u") // restore cursor back to prompt line
+    dropdownHeight = height
+  }
+  if (process.stdin.isTTY) {
+    process.stdin.on("keypress", () => {
+      // Defer one microtask so readline has committed the keystroke into rl.line.
+      queueMicrotask(() => {
+        const buf = (rl as unknown as { line?: string }).line ?? ""
+        if (buf.startsWith("/")) drawDropdown(buf)
+        else if (dropdownHeight > 0) eraseDropdown()
+      })
+    })
+  }
+
   let rlClosed = false
   const lineQueue: string[] = []
   let waiter: ((v: string | null) => void) | undefined
   rl.on("line", (line) => {
+    eraseDropdown()
     if (waiter) {
       const w = waiter
       waiter = undefined
@@ -503,8 +548,6 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
       tokens: tokens > 0 ? tokens : undefined,
     })
     if (footer) UI.println(footer)
-    const hint = renderSlashHint()
-    if (hint) UI.println(hint)
   }
 
   while (true) {
