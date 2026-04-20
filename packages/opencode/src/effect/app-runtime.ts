@@ -48,6 +48,7 @@ import { ShareNext } from "@/share"
 import { SessionShare } from "@/share"
 import { Npm } from "@/npm"
 import { LivingWatcher, LivingPool, LivingSpec, LivingVerifier, LivingSuggestions } from "@/living"
+import { GoalDriven } from "@/multi-agent"
 import { memoMap } from "./memo-map"
 
 export const AppLayer = Layer.mergeAll(
@@ -101,6 +102,7 @@ export const AppLayer = Layer.mergeAll(
   LivingSpec.defaultLayer,
   LivingVerifier.defaultLayer,
   LivingSuggestions.defaultLayer,
+  GoalDriven.defaultLayer,
 ).pipe(Layer.provideMerge(Observability.layer))
 
 const rt = ManagedRuntime.make(AppLayer, { memoMap })
