@@ -12,8 +12,10 @@
 
 import { Layer } from "effect"
 import { GoalDriven } from "./goal-driven"
+import { Criteria } from "./criteria"
 
 export { GoalDriven } from "./goal-driven"
+export { Criteria } from "./criteria"
 export { MultiAgentEvent } from "./event"
 
-export const defaultLayer = Layer.mergeAll(GoalDriven.defaultLayer)
+export const defaultLayer = Layer.mergeAll(GoalDriven.defaultLayer, Criteria.defaultLayer)
