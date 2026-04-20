@@ -170,7 +170,17 @@ Command mode is preferred — it's reproducible and cheap. Judge mode is the esc
 
 Each successful run pre-commits to `goal-driven/<short-id>`. Multiple runs leave multiple branches. The user can `git log --all --oneline | grep goal-driven` to audit history. Failed iterations DO NOT leave branches — only the winning attempt's diff is committed.
 
-### 6. Idle detection drives restart
+### 6. Preflight refuses on dirty worktree
+
+Because v1 uses snapshot-based isolation (the host worktree is mutated by each subagent attempt and rolled back via `snapshot.restore`), starting on a dirty worktree could clobber the user's uncommitted work. The orchestrator therefore calls `DiffProvider.preflight()` before the very first attempt. The snapshot provider checks:
+
+1. cwd is inside a git worktree (`git rev-parse --is-inside-work-tree`)
+2. HEAD exists (the winning attempt is committed parented at HEAD)
+3. `git status --porcelain` is empty (no uncommitted or untracked changes)
+
+On any failure the orchestrator returns an `infrastructure` error with a human-readable, actionable reason — no LLM tokens are billed. This restriction will lift when worktree-per-attempt isolation lands (see "Out of scope for v1").
+
+### 7. Idle detection drives restart
 
 If the subagent's session goes 5 minutes (configurable) without any new message-part event, the orchestrator assumes it's stuck and restarts. This catches:
 

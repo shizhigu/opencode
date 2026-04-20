@@ -103,6 +103,14 @@ export type SubagentRunner = (input: {
  * other. The orchestrator only sees this interface either way.
  */
 export type DiffProvider = {
+  /**
+   * Pre-attempt safety check. Returns ok if it's safe to mutate the
+   * worktree (git repo present, no uncommitted changes that could be
+   * clobbered by snapshot.restore between attempts). On a `not_safe`
+   * verdict the orchestrator refuses to run and surfaces `reason` to
+   * the user verbatim — it must be human-readable + actionable.
+   */
+  preflight: () => Effect.Effect<{ ok: true } | { ok: false; reason: string }>
   /** Capture the fork point at task start. Returns an opaque token. */
   start: () => Effect.Effect<string>
   /** Compute unified diff vs the fork point at the end of an attempt. */
@@ -183,6 +191,7 @@ const placeholderRunner: SubagentRunner = () =>
   Effect.die(new Error("GoalDriven: no subagent runner attached. SessionPrompt.layer should call setSubagentRunner."))
 
 const placeholderDiff: DiffProvider = {
+  preflight: () => Effect.succeed({ ok: false as const, reason: "GoalDriven: no diff provider attached" }),
   start: () => Effect.die(new Error("GoalDriven: no diff provider attached.")),
   diff: () => Effect.die(new Error("GoalDriven: no diff provider attached.")),
   reset: () => Effect.die(new Error("GoalDriven: no diff provider attached.")),
@@ -216,6 +225,29 @@ export const layer: Layer.Layer<Service, never, Bus.Service | Criteria.Service> 
         goal: input.goal,
         maxIterations,
       })
+
+      // Safety preflight. The snapshot-based diff provider mutates the
+      // host worktree between attempts via snapshot.restore — that's only
+      // safe if the worktree starts clean (otherwise the user's
+      // uncommitted work could be lost). Refuse before the LLM bills
+      // any tokens.
+      const preflight = yield* diffProvider.preflight().pipe(
+        Effect.catchCause((cause: unknown) =>
+          Effect.succeed({ ok: false as const, reason: `preflight crashed: ${String(cause).slice(0, 200)}` }),
+        ),
+      )
+      if (!preflight.ok) {
+        yield* bus.publish(Event.Finished, {
+          taskID,
+          status: "error" as const,
+          iterations: 0,
+          reason: preflight.reason,
+        })
+        return {
+          ok: false as const,
+          error: { type: "infrastructure" as const, reason: preflight.reason },
+        }
+      }
 
       // Stage the fork point. If diff provider is unavailable, bail with
       // an infra error before the chat LLM commits to anything.

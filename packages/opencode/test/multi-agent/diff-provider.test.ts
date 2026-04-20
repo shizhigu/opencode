@@ -113,6 +113,59 @@ describe("snapshotDiffProvider (real git)", () => {
   )
 
   it.live(
+    "preflight: clean git repo → ok",
+    () =>
+      provideTmpdirInstance(
+        (cwd) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(async () => {
+              await fs.writeFile(path.join(cwd, "x.txt"), "hi\n")
+              await $`git add -A && git -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m seed`
+                .cwd(cwd)
+                .quiet()
+            })
+            const snapshot = yield* Snapshot.Service
+            const provider = yield* createSnapshotDiffProvider(snapshot)
+            const result = yield* provider.preflight()
+            expect(result.ok).toBe(true)
+          }),
+        { git: true },
+      ),
+  )
+
+  it.live(
+    "preflight: dirty worktree → refuses with actionable message",
+    () =>
+      provideTmpdirInstance(
+        (cwd) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(async () => {
+              await fs.writeFile(path.join(cwd, "x.txt"), "hi\n")
+              await $`git add -A && git -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m seed`
+                .cwd(cwd)
+                .quiet()
+              // dirty: edit the tracked file without committing
+              await fs.writeFile(path.join(cwd, "x.txt"), "modified\n")
+            })
+            const snapshot = yield* Snapshot.Service
+            const provider = yield* createSnapshotDiffProvider(snapshot)
+            const result = yield* provider.preflight()
+            expect(result.ok).toBe(false)
+            if (!result.ok) {
+              expect(result.reason).toContain("dirty worktree")
+              expect(result.reason).toContain("Commit, stash, or discard")
+            }
+          }),
+        { git: true },
+      ),
+  )
+
+  // Note: a "no HEAD yet" preflight case isn't unit-tested here because
+  // provideTmpdirInstance's git fixture creates an initial commit. The
+  // refusal still fires in production via the same `git rev-parse HEAD`
+  // exit-code check; we'd need a no-fixture tmpdir to reproduce.
+
+  it.live(
     "no edits → diff is empty, reset is a no-op",
     () =>
       provideTmpdirInstance(

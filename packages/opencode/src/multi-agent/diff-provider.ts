@@ -67,6 +67,64 @@ export const createSnapshotDiffProvider = (snapshot: Snapshot.Interface) =>
       )
 
     const provider: DiffProvider = {
+      preflight: () =>
+        Effect.gen(function* () {
+          // Must be a git repo at all.
+          const inside = yield* runGit(["rev-parse", "--is-inside-work-tree"])
+          if (inside.exit !== 0 || inside.stdout.trim() !== "true") {
+            return {
+              ok: false as const,
+              reason: [
+                `goal_driven requires a git repository, but the current working directory does not appear to be one.`,
+                `(cwd: ${Instance.directory})`,
+                `Initialize one with \`git init && git commit -m initial\` and try again.`,
+              ].join("\n"),
+            }
+          }
+          // Must have a HEAD commit (commitWinner uses HEAD as the parent).
+          const head = yield* runGit(["rev-parse", "HEAD"])
+          if (head.exit !== 0) {
+            return {
+              ok: false as const,
+              reason: [
+                `goal_driven requires at least one commit on HEAD (the winning attempt is committed onto a branch parented at HEAD).`,
+                `Make an initial commit and try again.`,
+              ].join("\n"),
+            }
+          }
+          // Worktree must be clean. Between attempts goal_driven calls
+          // snapshot.restore which can clobber uncommitted work — refusing
+          // here is the safest default. v1 design decision; future work
+          // (real `git worktree add` per attempt) removes this constraint.
+          const status = yield* runGit(["status", "--porcelain"])
+          if (status.exit !== 0) {
+            return {
+              ok: false as const,
+              reason: `git status failed: ${status.stderr || status.stdout}`,
+            }
+          }
+          if (status.stdout.trim().length > 0) {
+            const sample = status.stdout
+              .trim()
+              .split("\n")
+              .slice(0, 5)
+              .map((l) => "  " + l)
+              .join("\n")
+            return {
+              ok: false as const,
+              reason: [
+                `goal_driven refuses to run on a dirty worktree because each failed attempt is rolled back via snapshot.restore — uncommitted work could be lost.`,
+                ``,
+                `Uncommitted changes detected:`,
+                sample,
+                ``,
+                `Commit, stash, or discard these changes, then re-run goal_driven.`,
+                `(This restriction will lift when worktree-per-attempt isolation lands — see specs/multi-agent/goal-driven.md.)`,
+              ].join("\n"),
+            }
+          }
+          return { ok: true as const }
+        }),
       start: () =>
         snapshot.track().pipe(
           Effect.map((token) => token ?? ""),

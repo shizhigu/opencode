@@ -37,9 +37,11 @@ const it = testEffect(layer)
 
 const FORK = "fork-point"
 
-function fakeDiffProvider(diffs: string[]): DiffProvider {
+function fakeDiffProvider(diffs: string[], opts?: { preflight?: { ok: false; reason: string } }): DiffProvider {
   let cursor = 0
   return {
+    preflight: () =>
+      opts?.preflight ? Effect.succeed(opts.preflight) : Effect.succeed({ ok: true as const }),
     start: () => Effect.succeed(FORK),
     diff: () =>
       Effect.sync(() => {
@@ -241,6 +243,32 @@ describe("GoalDriven.run orchestration loop", () => {
         // Second prompt MUST include the first attempt's feedback.
         expect(promptsSeen[1]).toContain("Previous attempts")
         expect(promptsSeen[1]).toContain("missing thing X")
+      }),
+    ),
+  )
+
+  it.live("preflight refusal short-circuits the loop and surfaces the reason verbatim", () =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const goalDriven = yield* GoalDriven.Service
+        yield* goalDriven.setSubagentRunner(fakeSubagentRunner())
+        yield* goalDriven.setDiffProvider(
+          fakeDiffProvider([], {
+            preflight: { ok: false, reason: "worktree dirty: please commit or stash first" },
+          }),
+        )
+        const outcome = yield* goalDriven.run({
+          goal: "x",
+          criteria: { command: ["true"] },
+          maxIterations: 5,
+        })
+        expect(outcome.ok).toBe(false)
+        if (!outcome.ok) {
+          expect(outcome.error.type).toBe("infrastructure")
+          if (outcome.error.type === "infrastructure") {
+            expect(outcome.error.reason).toContain("worktree dirty")
+          }
+        }
       }),
     ),
   )
