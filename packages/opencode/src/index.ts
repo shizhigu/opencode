@@ -1,6 +1,7 @@
 import yargs from "yargs"
 import { hideBin } from "yargs/helpers"
 import { RunCommand } from "./cli/cmd/run"
+import { ChatCommand } from "./cli/cmd/chat"
 import { GenerateCommand } from "./cli/cmd/generate"
 import { Log } from "./util"
 import { ConsoleCommand } from "./cli/cmd/account"
@@ -160,6 +161,7 @@ const cli = yargs(args)
   .command(TuiThreadCommand)
   .command(AttachCommand)
   .command(RunCommand)
+  .command(ChatCommand)
   .command(GenerateCommand)
   .command(DebugCommand)
   .command(ConsoleCommand)

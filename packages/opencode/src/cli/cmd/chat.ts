@@ -1,0 +1,449 @@
+/**
+ * `opencode chat` — inline REPL.
+ *
+ * Streaming chat in the terminal, no full-screen TUI. Reads a line of input,
+ * sends it as one turn to the same persistent session, streams the assistant's
+ * response (text + tool calls) inline, then prompts for the next line.
+ *
+ * Slash commands (typed at the REPL prompt):
+ *   /exit, /quit       — leave
+ *   /clear             — start a fresh session (drop history)
+ *   /help              — list commands
+ *   /id                — print current session ID
+ *
+ * Submission rule:
+ *   - one line typed = one turn (default)
+ *   - end the line with a backslash `\` to keep typing on the next line
+ *   - Ctrl+D on an empty line exits
+ *   - Ctrl+C cancels in-flight turn (or exits when idle)
+ *
+ * UX guarantees (vs raw `run`):
+ *   - Pre-flight provider check at startup with a friendly auth hint
+ *   - Errors NEVER crash the REPL — they print one inline line and you keep going
+ *   - Spinner while waiting for the model so you know something is happening
+ *
+ * Reuses run.ts' streaming render helpers (run-render.ts) so the visual
+ * output matches `opencode run`.
+ */
+
+import type { Argv } from "yargs"
+import readline from "readline"
+import { EOL } from "os"
+import { cmd } from "./cmd"
+import { UI } from "../ui"
+import { bootstrap } from "../bootstrap"
+import { createOpencodeClient, type OpencodeClient } from "@opencode-ai/sdk/v2"
+import { Server } from "../../server/server"
+import { Provider } from "../../provider"
+import { Permission } from "../../permission"
+import { dispatchTool } from "./run-render"
+
+const HELP_LINES = [
+  "  /exit, /quit   leave the REPL",
+  "  /clear         start a fresh session (drop history)",
+  "  /help          show this list",
+  "  /id            print current session ID",
+  "",
+  "  end a line with `\\` to continue on the next line",
+  "  Ctrl+C cancels current turn — Ctrl+D on empty line exits",
+]
+
+export const ChatCommand = cmd({
+  command: "chat",
+  describe: "interactive REPL chat — Claude Code-style inline streaming",
+  builder: (yargs: Argv) =>
+    yargs
+      .option("model", {
+        type: "string",
+        alias: ["m"],
+        describe: "model to use in the format of provider/model",
+      })
+      .option("agent", { type: "string", describe: "agent to use" })
+      .option("dir", { type: "string", describe: "directory to run in" })
+      .option("variant", {
+        type: "string",
+        describe: "model variant (provider-specific reasoning effort, e.g. high, max)",
+      })
+      .option("thinking", {
+        type: "boolean",
+        describe: "show thinking blocks",
+        default: false,
+      })
+      .option("dangerously-skip-permissions", {
+        type: "boolean",
+        describe: "auto-approve permissions that are not explicitly denied (dangerous!)",
+        default: false,
+      }) as Argv,
+  handler: async (args) => {
+    // Resolve target directory in priority: --dir > OC_TARGET_DIR env > current cwd.
+    // OC_TARGET_DIR is the escape hatch used by `script/oc-dev.sh`, which has
+    // to cd into the repo for bun's workspace resolution but wants the agent
+    // to operate against the user's original pwd.
+    const targetDir = (args.dir as string | undefined) ?? process.env.OC_TARGET_DIR
+    if (targetDir) {
+      try {
+        process.chdir(targetDir)
+      } catch {
+        UI.error("Failed to change directory to " + targetDir)
+        process.exit(1)
+      }
+    }
+
+    await bootstrap(process.cwd(), async () => {
+      const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init)
+        return Server.Default().app.fetch(request)
+      }) as typeof globalThis.fetch
+      const sdk = createOpencodeClient({ baseUrl: "http://opencode.internal", fetch: fetchFn })
+      try {
+        await runChat(sdk, args as ChatArgs)
+      } catch (err) {
+        // Last-ditch: any error that escapes the REPL should print clean and exit non-zero.
+        UI.error(friendlyError(err))
+        process.exitCode = 1
+      }
+    })
+  },
+})
+
+type ChatArgs = {
+  model?: string
+  agent?: string
+  variant?: string
+  thinking?: boolean
+  "dangerously-skip-permissions"?: boolean
+}
+
+function friendlyError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err)
+  if (/no providers? found|no models? found/i.test(msg)) {
+    return [
+      "no AI provider configured for this directory.",
+      "  → run `opencode auth login` to add credentials, OR",
+      "  → set --model provider/model on the command line, OR",
+      "  → put a provider config in opencode.json / opencode.jsonc",
+    ].join(EOL)
+  }
+  return msg
+}
+
+async function preflight(sdk: OpencodeClient, args: ChatArgs) {
+  // If the user explicitly passed --model, trust them — don't pre-resolve.
+  if (args.model) return
+  try {
+    const res = await sdk.config.providers()
+    const providers = res.data?.providers ?? []
+    if (providers.length === 0) {
+      throw new Error("no providers found")
+    }
+  } catch (err) {
+    throw new Error(friendlyError(err))
+  }
+}
+
+async function createSession(sdk: OpencodeClient) {
+  const rules: Permission.Ruleset = [
+    { permission: "question", action: "deny", pattern: "*" },
+    { permission: "plan_enter", action: "deny", pattern: "*" },
+    { permission: "plan_exit", action: "deny", pattern: "*" },
+  ]
+  const result = await sdk.session.create({ title: "chat", permission: rules })
+  if (!result.data?.id) throw new Error("failed to create session")
+  return result.data.id
+}
+
+/** Lightweight braille spinner so the user knows the model is working. */
+function spinner(label: string) {
+  if (!process.stdout.isTTY) {
+    // Non-TTY: just print one line, no animation.
+    process.stdout.write(`${label}${EOL}`)
+    return { stop: () => {} }
+  }
+  const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+  let i = 0
+  const dim = UI.Style.TEXT_DIM
+  const reset = UI.Style.TEXT_NORMAL
+  const render = () => {
+    process.stdout.write(`\r${dim}${frames[i % frames.length]} ${label}${reset}`)
+    i++
+  }
+  render()
+  const t = setInterval(render, 90)
+  return {
+    stop: () => {
+      clearInterval(t)
+      // Erase the spinner line.
+      process.stdout.write(`\r\x1b[2K`)
+    },
+  }
+}
+
+async function runChat(sdk: OpencodeClient, args: ChatArgs) {
+  await preflight(sdk, args)
+
+  let sessionID = await createSession(sdk)
+  const events = await sdk.event.subscribe()
+
+  let currentTurn: { resolve: () => void; spin: { stop: () => void } | null } | undefined
+  const turnDone = () => {
+    const t = currentTurn
+    currentTurn = undefined
+    if (!t) return
+    t.spin?.stop()
+    t.resolve()
+  }
+  const turnError = (msg: string) => {
+    const t = currentTurn
+    if (t) t.spin?.stop()
+    UI.error(msg)
+    turnDone()
+  }
+  const onFirstAssistantOutput = () => {
+    // Stop the spinner the moment any assistant content appears.
+    if (currentTurn?.spin) {
+      currentTurn.spin.stop()
+      currentTurn.spin = null
+    }
+  }
+
+  const consumer = (async () => {
+    const printedAssistantHeader = new Set<string>()
+    try {
+      for await (const event of events.stream) {
+        try {
+          if (event.type === "session.status" && event.properties.status.type === "idle") {
+            if (event.properties.sessionID === sessionID) turnDone()
+            continue
+          }
+
+          if (event.type === "session.error") {
+            const props = event.properties
+            if (props.sessionID !== sessionID || !props.error) continue
+            let msg = String(props.error.name)
+            if ("data" in props.error && props.error.data && "message" in props.error.data) {
+              msg = String(props.error.data.message)
+            }
+            turnError(friendlyError(new Error(msg)))
+            continue
+          }
+
+          if (event.type === "permission.asked") {
+            const permission = event.properties
+            if (permission.sessionID !== sessionID) continue
+            if (args["dangerously-skip-permissions"]) {
+              await sdk.permission.reply({ requestID: permission.id, reply: "once" })
+            } else {
+              UI.println(
+                UI.Style.TEXT_WARNING_BOLD + "!",
+                UI.Style.TEXT_NORMAL +
+                  `permission requested: ${permission.permission} (${permission.patterns.join(
+                    ", ",
+                  )}); auto-rejecting (use --dangerously-skip-permissions to auto-allow)`,
+              )
+              await sdk.permission.reply({ requestID: permission.id, reply: "reject" })
+            }
+            continue
+          }
+
+          if (
+            event.type === "message.updated" &&
+            event.properties.info.role === "assistant" &&
+            event.properties.info.sessionID === sessionID &&
+            !printedAssistantHeader.has(event.properties.info.id)
+          ) {
+            printedAssistantHeader.add(event.properties.info.id)
+            onFirstAssistantOutput()
+            UI.empty()
+            UI.println(
+              `${UI.Style.TEXT_DIM}> ${event.properties.info.agent} · ${event.properties.info.modelID}${UI.Style.TEXT_NORMAL}`,
+            )
+            UI.empty()
+            continue
+          }
+
+          if (event.type === "message.part.updated") {
+            const part = event.properties.part
+            if (part.sessionID !== sessionID) continue
+
+            if (part.type === "tool" && (part.state.status === "completed" || part.state.status === "error")) {
+              onFirstAssistantOutput()
+              if (part.state.status === "completed") {
+                dispatchTool(part)
+                continue
+              }
+              UI.println(UI.Style.TEXT_DANGER_BOLD + "✗", UI.Style.TEXT_NORMAL + `${part.tool} failed`)
+              UI.error(part.state.error)
+              continue
+            }
+
+            if (part.type === "text" && part.time?.end) {
+              const text = part.text.trim()
+              if (!text) continue
+              onFirstAssistantOutput()
+              UI.empty()
+              UI.println(text)
+              UI.empty()
+              continue
+            }
+
+            if (part.type === "reasoning" && part.time?.end && args.thinking) {
+              const text = part.text.trim()
+              if (!text) continue
+              onFirstAssistantOutput()
+              UI.empty()
+              UI.println(`${UI.Style.TEXT_DIM}\u001b[3mThinking: ${text}\u001b[0m${UI.Style.TEXT_NORMAL}`)
+              UI.empty()
+              continue
+            }
+          }
+        } catch (inner) {
+          // Never let a single bad event poison the whole stream.
+          turnError(friendlyError(inner))
+        }
+      }
+    } catch (outer) {
+      turnError(friendlyError(outer))
+    }
+  })()
+
+  // Banner.
+  UI.println(`${UI.Style.TEXT_INFO_BOLD}opencode chat${UI.Style.TEXT_NORMAL} — type /help for commands`)
+  UI.println(`${UI.Style.TEXT_DIM}session ${sessionID}${UI.Style.TEXT_NORMAL}`)
+  if (args.model) {
+    UI.println(`${UI.Style.TEXT_DIM}model   ${args.model}${UI.Style.TEXT_NORMAL}`)
+  }
+
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    terminal: process.stdin.isTTY ?? false,
+    historySize: 200,
+  })
+
+  let rlClosed = false
+  const lineQueue: string[] = []
+  let waiter: ((v: string | null) => void) | undefined
+  rl.on("line", (line) => {
+    if (waiter) {
+      const w = waiter
+      waiter = undefined
+      w(line)
+      return
+    }
+    lineQueue.push(line)
+  })
+  rl.once("close", () => {
+    rlClosed = true
+    if (waiter) {
+      const w = waiter
+      waiter = undefined
+      w(null)
+    }
+  })
+
+  // SIGINT: cancel in-flight turn if any, otherwise exit.
+  rl.on("SIGINT", () => {
+    if (currentTurn) {
+      currentTurn.spin?.stop()
+      process.stdout.write(EOL + UI.Style.TEXT_DIM + "(cancelling…)" + UI.Style.TEXT_NORMAL + EOL)
+      sdk.session.abort({ sessionID }).catch(() => {})
+      // turnDone will be triggered by session.status idle event from server.
+      return
+    }
+    rl.close()
+  })
+
+  const nextRawLine = (): Promise<string | null> => {
+    if (lineQueue.length > 0) return Promise.resolve(lineQueue.shift()!)
+    if (rlClosed) return Promise.resolve(null)
+    return new Promise((resolve) => {
+      waiter = resolve
+    })
+  }
+
+  const askLine = async (): Promise<string | null> => {
+    const buf: string[] = []
+    while (true) {
+      if (process.stdin.isTTY) process.stdout.write(buf.length === 0 ? "» " : "… ")
+      const line = await nextRawLine()
+      if (line === null) return buf.length === 0 ? null : buf.join("\n")
+      if (line.endsWith("\\")) {
+        buf.push(line.slice(0, -1))
+        continue
+      }
+      buf.push(line)
+      return buf.join("\n")
+    }
+  }
+
+  while (true) {
+    const raw = await askLine()
+    if (raw === null) break
+    const trimmed = raw.trim()
+    if (trimmed.length === 0) continue
+
+    if (trimmed.startsWith("/")) {
+      const c = trimmed.toLowerCase()
+      if (c === "/exit" || c === "/quit") break
+      if (c === "/help") {
+        UI.empty()
+        for (const ln of HELP_LINES) UI.println(ln)
+        UI.empty()
+        continue
+      }
+      if (c === "/id") {
+        UI.println(`${UI.Style.TEXT_DIM}session ${sessionID}${UI.Style.TEXT_NORMAL}`)
+        continue
+      }
+      if (c === "/clear") {
+        try {
+          sessionID = await createSession(sdk)
+          UI.println(`${UI.Style.TEXT_DIM}new session ${sessionID}${UI.Style.TEXT_NORMAL}`)
+        } catch (err) {
+          UI.error(friendlyError(err))
+        }
+        continue
+      }
+      UI.println(`${UI.Style.TEXT_DIM}unknown command: ${trimmed} (try /help)${UI.Style.TEXT_NORMAL}`)
+      continue
+    }
+
+    // ── send a turn ──
+    const spin = spinner("thinking")
+    const turnPromise = new Promise<void>((res) => {
+      currentTurn = { resolve: res, spin }
+    })
+
+    const model = args.model ? Provider.parseModel(args.model) : undefined
+    const sendPromise = sdk.session
+      .prompt({
+        sessionID,
+        agent: args.agent,
+        model,
+        variant: args.variant,
+        parts: [{ type: "text", text: trimmed }],
+      })
+      .then(() => undefined)
+      .catch((err) => {
+        // Most LLM/provider errors will also surface via session.error events,
+        // but the prompt promise itself can reject (e.g. validation, server 5xx).
+        // Either way, terminate the turn cleanly.
+        turnError(friendlyError(err))
+      })
+
+    // Wait for whichever resolves later. turnPromise is resolved by either
+    // session.status.idle OR turnError() from any path.
+    await Promise.race([Promise.all([sendPromise, turnPromise]), turnPromise])
+    currentTurn = undefined
+  }
+
+  if (!rlClosed) {
+    try {
+      rl.close()
+    } catch {
+      /* already closed */
+    }
+  }
+  void consumer // process.exit() in index.ts will tear it down
+  UI.println(`${UI.Style.TEXT_DIM}bye${UI.Style.TEXT_NORMAL}`)
+}
