@@ -1,6 +1,7 @@
 /**
- * Smoke test for speculate + living_accept wiring.
- * Boots AppRuntime, lists registered tools, verifies LivingSpec.setPromptRunner attached.
+ * Smoke test for fork tool wiring.
+ * Boots AppRuntime, lists registered tools, verifies the late-bound
+ * runners attach (speculate / living_accept / goal_driven).
  */
 import { Effect } from "effect"
 import { AppRuntime } from "../src/effect/app-runtime"
@@ -8,6 +9,7 @@ import { Instance } from "../src/project/instance"
 import { ToolRegistry } from "../src/tool"
 import { LivingSpec } from "../src/living/spec"
 import { LivingSuggestions } from "../src/living/suggestions"
+import { GoalDriven } from "../src/multi-agent/goal-driven"
 import { SessionPrompt } from "../src/session/prompt"
 
 const dir = process.cwd()
@@ -17,17 +19,18 @@ await Instance.provide({
   fn: async () => {
     await AppRuntime.runPromise(
       Effect.gen(function* () {
-        // 1. Both services resolve
+        // 1. All fork services resolve
         const spec = yield* LivingSpec.Service
         const sug = yield* LivingSuggestions.Service
-        // touch SessionPrompt so its layer init runs (calls setPromptRunner)
+        const gd = yield* GoalDriven.Service
+        // touch SessionPrompt so its layer init runs (calls setPromptRunner / setSubagentRunner / setDiffProvider)
         yield* SessionPrompt.Service
-        console.log("[smoke] ✓ LivingSpec, LivingSuggestions, SessionPrompt services resolve")
+        console.log("[smoke] ✓ LivingSpec, LivingSuggestions, GoalDriven, SessionPrompt services resolve")
 
         // 2. Tool registry contains the new tools
         const reg = yield* ToolRegistry.Service
         const ids = yield* reg.ids()
-        const want = ["speculate", "living_accept"]
+        const want = ["speculate", "living_accept", "goal_driven"]
         for (const id of want) {
           if (!ids.includes(id)) {
             console.error(`[smoke] ✗ tool '${id}' NOT in registry. Registered: ${ids.join(", ")}`)
@@ -48,7 +51,11 @@ await Instance.provide({
           console.error("[smoke] ✗ LivingSuggestions.accept is not a function")
           process.exit(1)
         }
-        console.log("[smoke] ✓ LivingSpec.speculate and LivingSuggestions.accept callable")
+        if (typeof gd.run !== "function") {
+          console.error("[smoke] ✗ GoalDriven.run is not a function")
+          process.exit(1)
+        }
+        console.log("[smoke] ✓ speculate / accept / goal_driven all callable")
 
         console.log("[smoke] all checks passed.")
       }),

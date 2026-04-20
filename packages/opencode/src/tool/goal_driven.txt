@@ -1,0 +1,25 @@
+Run a Goal-Driven loop: spawn an LLM subagent to work toward a clearly-defined goal, evaluate against verifiable criteria, and restart the subagent (with feedback) on failure until the criteria pass or the iteration cap is hit.
+
+USE THIS WHEN the task fits ALL of:
+- The goal is clear and the user can articulate concrete acceptance criteria (a shell command that exits 0, an explicit "done" description, or both).
+- A single LLM turn likely won't get it right — the work needs iteration with verification between attempts (compiler errors to fix, failing tests, missing edge cases).
+- You want the chat conversation to stay clean while the subagent grinds — `goal_driven` runs entirely outside the chat LLM's context window. You get one final result back.
+
+USE `speculate` instead when the task is: "try a few different approaches in parallel, pick the best." `goal_driven` is depth (one subagent, refine until verified). `speculate` is breadth (many parallel attempts, pick a winner).
+
+Criteria modes:
+- `command: ["bun", "test"]` — deterministic, exit 0 = met. Preferred whenever you can write one.
+- `describe: "..."` — natural language judged by an evaluator LLM. Use for things you can't script (UX descriptions, prose, "spirit" of a refactor).
+- both — `requireBoth: true` (default) means the attempt must pass BOTH; `false` means EITHER.
+
+Output:
+- `summary` — one-line human-readable result for the user
+- `branch` — `goal-driven/<short>` git branch where the winning attempt is committed (host worktree is NOT modified)
+- `iterations` — how many attempts it took
+- `attempts` — per-attempt log: status, criteria result, feedback, diff size
+
+If `ok: false`:
+- `max_iterations_reached`: the subagent tried `max_iterations` times and never met criteria. `lastFeedback` says what was still wrong; tell the user, offer to re-run with more iterations or a different goal phrasing.
+- `infrastructure`: the harness itself failed (e.g., diff provider not wired). Should never happen in production; report verbatim.
+
+DO NOT use this tool for trivial single-turn edits, exploratory questions, or tasks where success can't be verified. The cost is `max_iterations` × per-attempt LLM calls plus per-attempt criteria runs — roughly 5-50× a normal turn. Worth it only when uncertainty is real and the criteria are objective.

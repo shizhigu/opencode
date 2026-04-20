@@ -49,6 +49,7 @@ import { InstanceState } from "@/effect"
 import { TaskTool, type TaskPromptOps } from "@/tool/task"
 import type { LivingSpecOps } from "@/tool/speculate"
 import type { LivingSuggestionsOps } from "@/tool/living_accept"
+import type { GoalDrivenOps } from "@/tool/goal_driven"
 import { LivingSpec } from "@/living/spec"
 import { LivingSuggestions } from "@/living/suggestions"
 import { Criteria } from "@/multi-agent/criteria"
@@ -139,6 +140,41 @@ export const layer = Layer.effect(
     // GoalDriven needs a DiffProvider — wire the snapshot-based one.
     yield* goalDriven.setDiffProvider(yield* createSnapshotDiffProvider(snapshot))
 
+    // GoalDriven SubagentRunner: spawn a fresh child Session per attempt
+    // (Goal-Driven philosophy — no inherited chat history) and drive it
+    // with the orchestrator-rendered prompt. The runner returns once the
+    // session goes idle or the per-attempt timeout fires.
+    yield* goalDriven.setSubagentRunner((subagentInput) =>
+      Effect.gen(function* () {
+        const child = yield* sessions
+          .create({
+            title: `[goal-driven] ${subagentInput.prompt.slice(0, 40)}`,
+            permission: [{ permission: "*", pattern: "*", action: "allow" as const }],
+          })
+          .pipe(Effect.orDie)
+        const model = subagentInput.model
+          ? (() => {
+              const [providerID, ...rest] = subagentInput.model!.split("/")
+              return { providerID: providerID as never, modelID: rest.join("/") as never }
+            })()
+          : undefined
+        const reply = yield* prompt({
+          sessionID: child.id,
+          messageID: MessageID.ascending(),
+          agent: subagentInput.agent,
+          model,
+          parts: [{ type: "text" as const, text: subagentInput.prompt }],
+        }).pipe(
+          Effect.timeout(`${subagentInput.timeoutMs} millis`),
+          Effect.catchCause((cause: unknown) =>
+            Effect.succeed(undefined as { id: string; parts: unknown[] } | undefined),
+          ),
+        )
+        if (!reply) return { status: "timeout" as const, sessionID: child.id }
+        return { status: "completed" as const, sessionID: child.id }
+      }),
+    )
+
     yield* criteria.setJudgeRunner((judgeInput) =>
       Effect.gen(function* () {
         const child = yield* sessions
@@ -182,6 +218,7 @@ export const layer = Layer.effect(
     const livingSuggestionsOps: LivingSuggestionsOps = {
       accept: (id, opts) => livingSuggestions.accept(id, opts),
     }
+    const goalDrivenOps: GoalDrivenOps = { run: (input) => goalDriven.run(input) }
 
     const cancel = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
       yield* elog.info("cancel", { sessionID })
@@ -444,6 +481,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
           promptOps,
           livingSpecOps,
           livingSuggestionsOps,
+          goalDrivenOps,
         },
         agent: input.agent.name,
         messages: input.messages,
@@ -672,7 +710,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
           sessionID,
           abort: taskAbort.signal,
           callID: part.callID,
-          extra: { bypassAgentCheck: true, promptOps, livingSpecOps, livingSuggestionsOps },
+          extra: { bypassAgentCheck: true, promptOps, livingSpecOps, livingSuggestionsOps, goalDrivenOps },
           messages: msgs,
           metadata: (val: { title?: string; metadata?: Record<string, any> }) =>
             Effect.gen(function* () {

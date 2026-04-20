@@ -14,6 +14,7 @@ import { InvalidTool } from "./invalid"
 import { SkillTool } from "./skill"
 import { SpeculateTool } from "./speculate"
 import { LivingAcceptTool } from "./living_accept"
+import { GoalDrivenTool } from "./goal_driven"
 import * as Tool from "./tool"
 import { Config } from "../config"
 import { type ToolContext as PluginToolContext, type ToolDefinition } from "@opencode-ai/plugin"
@@ -117,6 +118,7 @@ export const layer: Layer.Layer<
     const skilltool = yield* SkillTool
     const speculatetool = yield* SpeculateTool
     const livingaccepttool = yield* LivingAcceptTool
+    const goaldriventool = yield* GoalDrivenTool
     const agent = yield* Agent.Service
 
     const state = yield* InstanceState.make<State>(
@@ -200,6 +202,7 @@ export const layer: Layer.Layer<
           plan: Tool.init(plan),
           speculate: Tool.init(speculatetool),
           living_accept: Tool.init(livingaccepttool),
+          goal_driven: Tool.init(goaldriventool),
         })
 
         return {
@@ -222,6 +225,7 @@ export const layer: Layer.Layer<
             tool.patch,
             tool.speculate,
             tool.living_accept,
+            tool.goal_driven,
             ...(Flag.OPENCODE_EXPERIMENTAL_LSP_TOOL ? [tool.lsp] : []),
             ...(Flag.OPENCODE_EXPERIMENTAL_PLAN_MODE && Flag.OPENCODE_CLIENT === "cli" ? [tool.plan] : []),
           ],
