@@ -92,10 +92,14 @@ export const GoalDrivenTool = Tool.define<typeof Parameters, Metadata, never>(
 
         if (!outcome.ok) {
           if (outcome.error.type === "max_iterations_reached") {
+            const totalAttempts =
+              outcome.error.bestAttempt?.index !== undefined
+                ? outcome.error.bestAttempt.index + 1
+                : (params.max_iterations ?? 5)
             return {
-              title: `goal_driven: exhausted after attempts`,
+              title: `goal_driven: exhausted (${totalAttempts} attempts)`,
               output: [
-                `Subagent ran ${outcome.error.bestAttempt?.index !== undefined ? outcome.error.bestAttempt.index + 1 : "?"} attempt(s); criteria still not met.`,
+                `Subagent ran the full ${totalAttempts} attempt(s); criteria still not met.`,
                 ``,
                 `Last feedback from criteria: ${outcome.error.lastFeedback}`,
                 ``,
