@@ -37,7 +37,15 @@ import { Server } from "../../server/server"
 import { Provider } from "../../provider"
 import { Permission } from "../../permission"
 import { dispatchTool } from "./run-render"
-import { renderMarkdown } from "./chat-render"
+import {
+  renderMarkdown,
+  renderBanner,
+  renderAssistantHeader,
+  userPrompt,
+  renderStatusFooter,
+  SPINNER_FRAMES,
+} from "./chat-render"
+import { InstallationVersion } from "../../installation/version"
 
 const HELP_LINES = [
   "  /exit, /quit   leave the REPL",
@@ -160,7 +168,7 @@ function spinner(label: string) {
     process.stdout.write(`${label}${EOL}`)
     return { stop: () => {} }
   }
-  const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+  const frames = SPINNER_FRAMES.braille
   let i = 0
   const dim = UI.Style.TEXT_DIM
   const reset = UI.Style.TEXT_NORMAL
@@ -184,6 +192,7 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
 
   let sessionID = await createSession(sdk)
   const events = await sdk.event.subscribe()
+  let approxChars = 0
 
   let currentTurn: { resolve: () => void; spin: { stop: () => void } | null } | undefined
   const turnDone = () => {
@@ -357,7 +366,10 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
             onFirstAssistantOutput()
             UI.empty()
             UI.println(
-              `${UI.Style.TEXT_DIM}> ${event.properties.info.agent} · ${event.properties.info.modelID}${UI.Style.TEXT_NORMAL}`,
+              renderAssistantHeader({
+                agent: event.properties.info.agent,
+                modelID: event.properties.info.modelID,
+              }),
             )
             UI.empty()
             continue
@@ -381,6 +393,7 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
             if (part.type === "text" && part.time?.end) {
               const text = part.text.trim()
               if (!text) continue
+              approxChars += text.length
               onFirstAssistantOutput()
               UI.empty()
               UI.println(renderMarkdown(text))
@@ -408,12 +421,10 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     }
   })()
 
-  // Banner.
-  UI.println(`${UI.Style.TEXT_INFO_BOLD}opencode chat${UI.Style.TEXT_NORMAL} — type /help for commands`)
-  UI.println(`${UI.Style.TEXT_DIM}session ${sessionID}${UI.Style.TEXT_NORMAL}`)
-  if (args.model) {
-    UI.println(`${UI.Style.TEXT_DIM}model   ${args.model}${UI.Style.TEXT_NORMAL}`)
-  }
+  // Big startup banner — gradient logo + meta + rotating tip.
+  UI.println(
+    renderBanner({ version: InstallationVersion, sessionID, model: args.model, cwd: process.cwd() }),
+  )
 
   const rl = readline.createInterface({
     input: process.stdin,
@@ -466,7 +477,7 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
   const askLine = async (): Promise<string | null> => {
     const buf: string[] = []
     while (true) {
-      if (process.stdin.isTTY) process.stdout.write(buf.length === 0 ? "» " : "… ")
+      if (process.stdin.isTTY) process.stdout.write(userPrompt(buf.length > 0))
       const line = await nextRawLine()
       if (line === null) return buf.length === 0 ? null : buf.join("\n")
       if (line.endsWith("\\")) {
@@ -478,7 +489,21 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     }
   }
 
+  const printFooter = () => {
+    if (!process.stdout.isTTY) return
+    // ~4 chars per token is a rough heuristic — fine for UX vibes, not billing.
+    const tokens = Math.round(approxChars / 4)
+    const footer = renderStatusFooter({
+      sessionID,
+      cwd: process.cwd(),
+      model: args.model,
+      tokens: tokens > 0 ? tokens : undefined,
+    })
+    if (footer) UI.println(footer)
+  }
+
   while (true) {
+    printFooter()
     const raw = await askLine()
     if (raw === null) break
     const trimmed = raw.trim()

@@ -96,16 +96,16 @@ describe("renderMarkdown — block", () => {
     const md = "```ts\nconst x = 1\n```"
     const out = renderMarkdown(md)
     expect(out).toContain("ts")
-    expect(out).toContain("┌─")
+    expect(out).toContain("╭─")
     expect(out).toContain("│")
-    expect(out).toContain("└─")
+    expect(out).toContain("╰")
     expect(out).toContain("const x = 1")
   })
 
   test("fenced code block without language still framed", () => {
     const md = "```\nplain code\n```"
     const out = renderMarkdown(md)
-    expect(out).toContain("┌─")
+    expect(out).toContain("╭")
     expect(out).toContain("plain code")
   })
 
@@ -132,8 +132,8 @@ describe("renderToolBox", () => {
   })
 
   test("title + body — body gets │ rail", () => {
-    const out = renderToolBox({ title: "Bash", body: "line1\nline2", icon: "$" })
-    expect(out).toContain("$ Bash")
+    const out = renderToolBox({ title: "Bash", body: "line1\nline2", toolID: "bash" })
+    expect(out).toContain("Bash")
     expect(out.split("\n")).toHaveLength(3)
     // After the │ the renderer emits an ANSI reset before the space, so we
     // assert presence of both pieces rather than the literal "│ line1".
