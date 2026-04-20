@@ -24,6 +24,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
 import * as CrossSpawnSpawner from "@/effect/cross-spawn-spawner"
 import { Log } from "@/util"
 import type { CriteriaResult } from "./event"
+import { renderJudgePrompt, parseJudgeResponse } from "./judge-prompt"
 
 const log = Log.create({ service: "multi-agent.criteria" })
 
@@ -35,19 +36,43 @@ const DEFAULT_COMMAND_TIMEOUT_MS = 120_000
 export interface CriteriaInput {
   /** Shell command run in `cwd`; exit 0 = met. */
   command?: string[]
-  /** Free-text describe used by the judge evaluator (C3). */
+  /** Free-text describe used by the judge evaluator. */
   describe?: string
+  /** Goal context — passed to the judge so it knows what the work is for. */
+  goal?: string
+  /** Diff to evaluate (judge mode). When omitted in judge mode, judge reports met=false. */
+  diff?: string
   /** Working directory for command + base for judge's view. */
   cwd: string
   /** ms; 0 = unlimited. Default 120000. */
   commandTimeoutMs?: number
   /** When both command + describe given, default true: both must pass. */
   requireBoth?: boolean
+  /** Optional agent name to use for the judge LLM session. */
+  judgeAgent?: string
+  /** Optional model override for the judge LLM, "providerID/modelID". */
+  judgeModel?: string
 }
+
+/**
+ * Late-bound LLM caller. SessionPrompt.layer wires this in at startup
+ * (mirroring LivingSpec.setPromptRunner) so Criteria.layer doesn't have
+ * a hard dep on SessionPrompt — that would create a cycle:
+ *   Criteria → SessionPrompt → ToolRegistry → goal_driven tool →
+ *   GoalDriven → Criteria
+ */
+export type JudgeRunner = (input: {
+  systemPrompt: string
+  userPrompt: string
+  agent?: string
+  model?: string
+}) => Effect.Effect<{ text: string }>
 
 export interface Interface {
   /** Run whichever evaluators are configured and combine per requireBoth. */
   readonly evaluate: (input: CriteriaInput) => Effect.Effect<CriteriaResult>
+  /** SessionPrompt.layer attaches the real LLM caller here at startup. */
+  readonly setJudgeRunner: (fn: JudgeRunner) => Effect.Effect<void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/MultiAgent/Criteria") {}
@@ -56,6 +81,16 @@ export const layer: Layer.Layer<Service, never, ChildProcessSpawner.ChildProcess
   Service,
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+
+    /**
+     * Default placeholder. Stays in place until SessionPrompt.layer init
+     * calls setJudgeRunner. Returning met=false here means describe-only
+     * criteria can't accidentally pass before the runner is wired up.
+     */
+    let judgeRunner: JudgeRunner = () =>
+      Effect.succeed({
+        text: '{"met":false,"reasoning":"judge runner not attached (SessionPrompt.layer should wire it)"}',
+      })
 
     const runCommand = Effect.fn("Criteria.runCommand")(function* (input: {
       command: string[]
@@ -129,19 +164,47 @@ export const layer: Layer.Layer<Service, never, ChildProcessSpawner.ChildProcess
           })
         : undefined
 
-      // Judge mode placeholder until C3 lands.
       const judgePart = hasDescribe
-        ? {
-            ran: true,
-            verdict: "not_implemented" as const,
-            reasoning: "judge evaluator lands in C3",
-          }
+        ? yield* (() => {
+            const prompt = renderJudgePrompt({
+              goal: input.goal ?? "(no explicit goal provided)",
+              describe: input.describe!,
+              diff: input.diff ?? "",
+            })
+            return judgeRunner({
+              systemPrompt: prompt.systemPrompt,
+              userPrompt: prompt.userPrompt,
+              agent: input.judgeAgent,
+              model: input.judgeModel,
+            }).pipe(
+              Effect.map(({ text }) => {
+                const parsed = parseJudgeResponse(text)
+                if (parsed.ok) {
+                  return {
+                    ran: true,
+                    verdict: parsed.verdict.met ? ("met" as const) : ("not_met" as const),
+                    reasoning: parsed.verdict.reasoning,
+                  }
+                }
+                return {
+                  ran: true,
+                  verdict: "parse_error" as const,
+                  reasoning: parsed.reason,
+                }
+              }),
+              Effect.catchCause((cause: unknown) =>
+                Effect.succeed({
+                  ran: true,
+                  verdict: "error" as const,
+                  reasoning: `judge runner failed: ${String(cause).slice(0, 500)}`,
+                }),
+              ),
+            )
+          })()
         : undefined
 
       const commandMet = commandPart === undefined ? true : commandPart.exit === 0
-      // Until C3, judge effectively cannot pass — when it's the only signal we
-      // must NOT report met just because nothing checked it.
-      const judgeMet = judgePart === undefined ? true : false
+      const judgeMet = judgePart === undefined ? true : judgePart.verdict === "met"
 
       const met = requireBoth ? commandMet && judgeMet : commandMet || judgeMet
 
@@ -161,7 +224,14 @@ export const layer: Layer.Layer<Service, never, ChildProcessSpawner.ChildProcess
       } satisfies CriteriaResult
     })
 
-    return Service.of({ evaluate: evaluateImpl })
+    return Service.of({
+      evaluate: evaluateImpl,
+      setJudgeRunner: (fn) =>
+        Effect.sync(() => {
+          judgeRunner = fn
+          log.info("judge runner attached")
+        }),
+    })
   }),
 )
 

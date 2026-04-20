@@ -51,6 +51,7 @@ import type { LivingSpecOps } from "@/tool/speculate"
 import type { LivingSuggestionsOps } from "@/tool/living_accept"
 import { LivingSpec } from "@/living/spec"
 import { LivingSuggestions } from "@/living/suggestions"
+import { Criteria } from "@/multi-agent/criteria"
 import { SessionRunState } from "./run-state"
 import { EffectBridge } from "@/effect"
 
@@ -109,6 +110,7 @@ export const layer = Layer.effect(
     const llm = yield* LLM.Service
     const livingSpec = yield* LivingSpec.Service
     const livingSuggestions = yield* LivingSuggestions.Service
+    const criteria = yield* Criteria.Service
     const runner = Effect.fn("SessionPrompt.runner")(function* () {
       return yield* EffectBridge.make()
     })
@@ -124,6 +126,49 @@ export const layer = Layer.effect(
     // Late-bind LivingSpec → SessionPrompt.prompt 解开 layer 级循环。
     // LivingSpec.layer 不直接依赖 SessionPrompt.Service,运行时才把 prompt fn 装进来。
     yield* livingSpec.setPromptRunner((input) => prompt(input as PromptInput))
+
+    // Same pattern for the multi-agent Criteria judge runner. Spawning a
+    // fresh child session each call keeps the evaluator's context isolated
+    // from any prior conversation state; the judge "agent" is just the
+    // build agent with the judge prompt baked into its first user message.
+    yield* criteria.setJudgeRunner((judgeInput) =>
+      Effect.gen(function* () {
+        const child = yield* sessions
+          .create({
+            title: "[judge]",
+            permission: [{ permission: "*", pattern: "*", action: "allow" as const }],
+          })
+          .pipe(Effect.orDie)
+        const model = judgeInput.model
+          ? (() => {
+              const [providerID, ...rest] = judgeInput.model!.split("/")
+              return { providerID: providerID as never, modelID: rest.join("/") as never }
+            })()
+          : undefined
+        const reply = yield* prompt({
+          sessionID: child.id,
+          messageID: MessageID.ascending(),
+          agent: judgeInput.agent ?? "build",
+          model,
+          parts: [
+            {
+              type: "text" as const,
+              text: judgeInput.systemPrompt + "\n\n---\n\n" + judgeInput.userPrompt,
+            },
+          ],
+        }).pipe(
+          Effect.catchCause((cause: unknown) =>
+            Effect.die(new Error(`judge runner: prompt failed: ${String(cause).slice(0, 500)}`)),
+          ),
+        )
+        const text = reply.parts
+          .filter((p) => p.type === "text")
+          .map((p) => (p as { text: string }).text)
+          .join("\n")
+          .trim()
+        return { text }
+      }),
+    )
 
     const livingSpecOps: LivingSpecOps = { speculate: (input) => livingSpec.speculate(input) }
     const livingSuggestionsOps: LivingSuggestionsOps = {
@@ -1727,6 +1772,7 @@ export const defaultLayer = Layer.suspend(() =>
         LLM.defaultLayer,
         Bus.layer,
         CrossSpawnSpawner.defaultLayer,
+        Criteria.defaultLayer,
       ),
     ),
   ),

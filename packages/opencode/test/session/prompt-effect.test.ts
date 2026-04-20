@@ -29,6 +29,7 @@ import { SessionRevert } from "../../src/session/revert"
 import { SessionRunState } from "../../src/session/run-state"
 import { LivingSpec } from "../../src/living/spec"
 import { LivingSuggestions } from "../../src/living/suggestions"
+import { Criteria } from "../../src/multi-agent/criteria"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { SessionStatus } from "../../src/session/status"
 import { Skill } from "../../src/skill"
@@ -198,6 +199,7 @@ function makeHttp() {
       Layer.provide(SystemPrompt.defaultLayer),
       Layer.provide(LivingSpec.defaultLayer),
       Layer.provide(LivingSuggestions.defaultLayer),
+      Layer.provide(Criteria.defaultLayer),
       Layer.provideMerge(deps),
     ),
   ).pipe(Layer.provide(summary))
