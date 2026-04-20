@@ -37,6 +37,7 @@ import { Server } from "../../server/server"
 import { Provider } from "../../provider"
 import { Permission } from "../../permission"
 import { dispatchTool } from "./run-render"
+import { renderMarkdown } from "./chat-render"
 
 const HELP_LINES = [
   "  /exit, /quit   leave the REPL",
@@ -382,7 +383,7 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
               if (!text) continue
               onFirstAssistantOutput()
               UI.empty()
-              UI.println(text)
+              UI.println(renderMarkdown(text))
               UI.empty()
               continue
             }
