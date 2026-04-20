@@ -138,7 +138,20 @@ export function renderMarkdown(input: string): string {
       ? `${C.dim}╭─ ${C.model}${fenceLang}${C.dim} ${"─".repeat(Math.max(0, 56 - fenceLang.length))}${RESET}`
       : `${C.dim}╭${"─".repeat(60)}${RESET}`
     out.push(head)
-    for (const ln of fenceBuf) out.push(`${C.dim}│${RESET} ${C.sand}${ln}${RESET}`)
+    const isDiff = fenceLang === "diff" || fenceLang === "patch"
+    for (const ln of fenceBuf) {
+      let bodyColor = C.sand
+      if (isDiff) {
+        // +/- lines in forest palette: leaf for adds, ember for removes,
+        // pollen bold for hunk headers. Keep context lines dim.
+        if (ln.startsWith("@@")) bodyColor = C.hi
+        else if (ln.startsWith("+++") || ln.startsWith("---")) bodyColor = C.dim
+        else if (ln.startsWith("+")) bodyColor = C.ok
+        else if (ln.startsWith("-")) bodyColor = C.warn
+        else bodyColor = C.dim
+      }
+      out.push(`${C.dim}│${RESET} ${bodyColor}${ln}${RESET}`)
+    }
     out.push(`${C.dim}╰${"─".repeat(60)}${RESET}`)
     fenceBuf = []
     fenceLang = ""
@@ -562,25 +575,50 @@ export function renderToolLine(input: {
 }
 
 /**
+ * Collapse a multi-line string that's too long for in-place display.
+ * Returns the first `head` lines, a dim [+N more] marker, and the last
+ * `tail` lines so both ends are visible. Called by renderToolBox for
+ * bash / read outputs before they flood the screen.
+ */
+export function collapseOutput(text: string, opts?: { head?: number; tail?: number; cap?: number }): string {
+  const head = opts?.head ?? 10
+  const tail = opts?.tail ?? 3
+  const cap = opts?.cap ?? head + tail + 1
+  const lines = text.split("\n")
+  if (lines.length <= cap) return text
+  const hidden = lines.length - head - tail
+  const marker = isTTY()
+    ? `${C.dim}  … ${hidden} more line${hidden === 1 ? "" : "s"} hidden${RESET}`
+    : `  … ${hidden} more lines hidden`
+  return [...lines.slice(0, head), marker, ...lines.slice(-tail)].join("\n")
+}
+
+/**
  * Wrap multi-line tool output in a Claude Code–style left-rail block
- * under a name header.
+ * under a name header. Long bodies are automatically collapsed via
+ * collapseOutput so a 5000-line log can't blow up the screen; callers
+ * that want the full body can pass `collapse: false`.
  */
 export function renderToolBox(input: {
   title: string
   body?: string
   status?: "running" | "ok" | "error" | "info"
   toolID?: string
+  collapse?: boolean
 }): string {
   const head = renderToolLine({ status: input.status, name: input.title, toolID: input.toolID })
   if (!input.body || input.body.trim().length === 0) return head
-  if (!isTTY()) return `${head}\n${input.body}`
+  const collapsed = input.collapse === false ? input.body : collapseOutput(input.body)
+  if (!isTTY()) return `${head}\n${collapsed}`
 
-  const bodyLines = input.body.split("\n")
+  const bodyLines = collapsed.split("\n")
   const out: string[] = [head]
   for (let i = 0; i < bodyLines.length; i++) {
     const isLast = i === bodyLines.length - 1
     const rail = isLast ? `${C.dim}└${RESET}` : `${C.dim}│${RESET}`
-    out.push(`${rail} ${C.sand}${bodyLines[i]}${RESET}`)
+    // "[+N more lines hidden]" marker already has its own ANSI — pass through.
+    const coloredBody = bodyLines[i].includes("\x1b[") ? bodyLines[i] : `${C.sand}${bodyLines[i]}${RESET}`
+    out.push(`${rail} ${coloredBody}`)
   }
   return out.join("\n")
 }

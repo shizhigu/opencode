@@ -14,7 +14,7 @@
  */
 
 import { describe, expect, test, beforeAll, afterAll } from "bun:test"
-import { renderMarkdown, renderToolBox } from "../../src/cli/cmd/chat-render"
+import { renderMarkdown, renderToolBox, collapseOutput } from "../../src/cli/cmd/chat-render"
 
 let originalIsTTY: boolean | undefined
 beforeAll(() => {
@@ -140,6 +140,48 @@ describe("renderToolBox", () => {
     expect(out).toContain("│")
     expect(out).toContain("line1")
     expect(out).toContain("line2")
+  })
+})
+
+describe("collapseOutput", () => {
+  test("leaves short text untouched", () => {
+    const short = "a\nb\nc"
+    expect(collapseOutput(short)).toBe(short)
+  })
+
+  test("collapses long text with head + tail + marker", () => {
+    const lines = Array.from({ length: 40 }, (_, i) => `line${i}`)
+    const out = collapseOutput(lines.join("\n"), { head: 3, tail: 2 })
+    // Expect: 3 head + 1 marker + 2 tail = 6 lines
+    expect(out.split("\n")).toHaveLength(6)
+    expect(out).toContain("line0")
+    expect(out).toContain("line1")
+    expect(out).toContain("line2")
+    expect(out).toContain("line38")
+    expect(out).toContain("line39")
+    expect(out).toContain("35 more lines hidden")
+  })
+})
+
+describe("renderMarkdown — diff fence", () => {
+  test("+/- lines get palette colors inside a ```diff block", () => {
+    const md = ["```diff", "--- a/file", "+++ b/file", "@@ -1 +1 @@", "-removed", "+added", " context", "```"].join("\n")
+    const out = renderMarkdown(md)
+    // +/- leaf vs ember; hunk header in pollen bold.
+    // We check that the +/- lines carry ANY ANSI escape (exact codes depend
+    // on palette tweaks — testing the tags is fragile, test the structure).
+    const addLine = out.split("\n").find((l) => l.includes("+added"))
+    const remLine = out.split("\n").find((l) => l.includes("-removed"))
+    expect(addLine).toBeDefined()
+    expect(remLine).toBeDefined()
+    expect(addLine).toMatch(/\x1b\[38;2;154;216;114m/) // leaf fg
+    expect(remLine).toMatch(/\x1b\[38;2;255;160;46m/) // ember fg
+  })
+
+  test("non-diff fences use the regular sand body color", () => {
+    const md = "```\nplain\n```"
+    const out = renderMarkdown(md)
+    expect(out).toContain("plain")
   })
 })
 

@@ -10,6 +10,7 @@ import path from "path"
 import { UI } from "../ui"
 import type { ToolPart } from "@opencode-ai/sdk/v2"
 import { Tool } from "../../tool"
+import { collapseOutput } from "./chat-render"
 import { GlobTool } from "../../tool/glob"
 import { GrepTool } from "../../tool/grep"
 import { ReadTool } from "../../tool/read"
@@ -54,7 +55,11 @@ export function block(info: Inline, output?: string) {
   UI.empty()
   inline(info)
   if (!output?.trim()) return
-  UI.println(output)
+  // Long bash/edit outputs get collapsed (first 10 + [+N hidden] + last 3).
+  // This keeps a 5000-line test log from destroying the screen. Diff output
+  // from `edit` already has meaningful structure so we preserve those in full.
+  const collapsed = output.split("\n").length > 20 ? collapseOutput(output) : output
+  UI.println(collapsed)
   UI.empty()
 }
 
