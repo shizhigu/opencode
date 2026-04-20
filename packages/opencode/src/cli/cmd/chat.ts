@@ -45,19 +45,14 @@ import {
   renderStatusFooter,
   slashCompleter,
   renderSlashDropdown,
+  matchSlashCommands,
+  renderHelp,
+  renderWelcome,
   SPINNER_FRAMES,
+  SLASH_COMMANDS,
+  PALETTE_ANSI as PA,
 } from "./chat-render"
 import { InstallationVersion } from "../../installation/version"
-
-const HELP_LINES = [
-  "  /exit, /quit   leave the REPL",
-  "  /clear         start a fresh session (drop history)",
-  "  /help          show this list",
-  "  /id            print current session ID",
-  "",
-  "  end a line with `\\` to continue on the next line",
-  "  Ctrl+C cancels current turn — Ctrl+D on empty line exits",
-]
 
 export const ChatCommand = cmd({
   command: "chat",
@@ -172,8 +167,8 @@ function spinner(label: string) {
   }
   const frames = SPINNER_FRAMES.braille
   let i = 0
-  const dim = UI.Style.TEXT_DIM
-  const reset = UI.Style.TEXT_NORMAL
+  const dim = PA.dim
+  const reset = PA.reset
   const render = () => {
     process.stdout.write(`\r${dim}${frames[i % frames.length]} ${label}${reset}`)
     i++
@@ -237,7 +232,7 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     const label =
       `goal_driven · attempt ${s.lastAttempt}/${s.maxIterations} · ${elapsed} · ${s.lastStatus}`
     if (process.stdout.isTTY) {
-      process.stdout.write(`\r\x1b[2K${UI.Style.TEXT_DIM}◐ ${label}${UI.Style.TEXT_NORMAL}`)
+      process.stdout.write(`\r\x1b[2K${PA.dim}◐ ${label}${PA.reset}`)
     } else {
       process.stdout.write(`◐ ${label}${EOL}`)
     }
@@ -330,7 +325,7 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
             stopGoalProgressTimer()
             goalDrivenState.delete(taskID)
             UI.println(
-              `${UI.Style.TEXT_DIM}● goal_driven ${status}${UI.Style.TEXT_NORMAL}`,
+              `${PA.dim}● goal_driven ${status}${PA.reset}`,
             )
             // Resume the regular spinner so the user knows the chat LLM is
             // still composing its reply with the tool result.
@@ -348,7 +343,7 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
             } else {
               UI.println(
                 UI.Style.TEXT_WARNING_BOLD + "!",
-                UI.Style.TEXT_NORMAL +
+                PA.reset +
                   `permission requested: ${permission.permission} (${permission.patterns.join(
                     ", ",
                   )}); auto-rejecting (use --dangerously-skip-permissions to auto-allow)`,
@@ -387,7 +382,7 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
                 dispatchTool(part)
                 continue
               }
-              UI.println(UI.Style.TEXT_DANGER_BOLD + "✗", UI.Style.TEXT_NORMAL + `${part.tool} failed`)
+              UI.println(UI.Style.TEXT_DANGER_BOLD + "✗", PA.reset + `${part.tool} failed`)
               UI.error(part.state.error)
               continue
             }
@@ -408,7 +403,7 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
               if (!text) continue
               onFirstAssistantOutput()
               UI.empty()
-              UI.println(`${UI.Style.TEXT_DIM}\u001b[3mThinking: ${text}\u001b[0m${UI.Style.TEXT_NORMAL}`)
+              UI.println(`${PA.dim}\u001b[3mThinking: ${text}\u001b[0m${PA.reset}`)
               UI.empty()
               continue
             }
@@ -436,48 +431,104 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     completer: slashCompleter,
   })
 
-  // ── Live slash-command dropdown ─────────────────────────────────────
-  // When the user types `/`, render a popup of matching commands one
-  // line below the cursor. Repaint after every keystroke (debounced via
-  // queueMicrotask so we read rl.line AFTER readline finishes
-  // updating it).
+  // ── Live slash-command dropdown with arrow navigation ───────────────
   //
-  // The dropdown is purely visual; selection is still by typing the
-  // command + Enter (or Tab-completion via the completer above). Arrow
-  // navigation could be added later but would need taking over readline's
-  // own arrow handling, which fights its history feature.
+  // When the user types `/`, render a popup of matching commands one
+  // line below the cursor. Up/Down highlight a row; Enter inserts the
+  // highlighted command into the buffer (and submits, since slash
+  // commands are atomic); Esc dismisses; any other character lets
+  // readline update the buffer and we re-filter.
+  //
+  // Implementation note: we override readline's internal `_ttyWrite` so
+  // we can swallow ↑/↓/Enter/Esc when the dropdown is open without them
+  // reaching readline's own history / submission handlers.
+  let dropdownOpen = false
   let dropdownHeight = 0
+  let dropdownMatches: ReturnType<typeof matchSlashCommands> = []
+  let dropdownHighlight = 0
+
   const eraseDropdown = () => {
-    if (dropdownHeight === 0 || !process.stdout.isTTY) return
-    // Save cursor, drop to first dropdown line, clear from there to
-    // end of screen, restore cursor.
+    if (!process.stdout.isTTY || dropdownHeight === 0) return
     process.stdout.write("\x1b[s")
-    process.stdout.write("\n")
-    process.stdout.write("\x1b[J")
+    process.stdout.write("\n\x1b[J")
     process.stdout.write("\x1b[u")
     dropdownHeight = 0
   }
-  const drawDropdown = (prefix: string) => {
+
+  const repaintDropdown = () => {
     if (!process.stdout.isTTY) return
     eraseDropdown()
-    const { lines, height } = renderSlashDropdown(prefix)
-    process.stdout.write("\x1b[s") // save cursor (still on prompt line)
+    const { lines, height } = renderSlashDropdown(dropdownMatches, dropdownHighlight)
+    process.stdout.write("\x1b[s")
     process.stdout.write("\n")
-    for (const ln of lines) {
-      process.stdout.write(ln + "\n")
-    }
-    process.stdout.write("\x1b[u") // restore cursor back to prompt line
+    for (const ln of lines) process.stdout.write(ln + "\n")
+    process.stdout.write("\x1b[u")
     dropdownHeight = height
   }
+
+  const updateDropdownFromBuffer = () => {
+    const buf = (rl as unknown as { line?: string }).line ?? ""
+    if (!buf.startsWith("/")) {
+      if (dropdownOpen) {
+        eraseDropdown()
+        dropdownOpen = false
+        dropdownMatches = []
+        dropdownHighlight = 0
+      }
+      return
+    }
+    dropdownMatches = matchSlashCommands(buf)
+    dropdownHighlight = Math.min(dropdownHighlight, Math.max(0, dropdownMatches.length - 1))
+    dropdownOpen = true
+    repaintDropdown()
+  }
+
   if (process.stdin.isTTY) {
-    process.stdin.on("keypress", () => {
-      // Defer one microtask so readline has committed the keystroke into rl.line.
-      queueMicrotask(() => {
-        const buf = (rl as unknown as { line?: string }).line ?? ""
-        if (buf.startsWith("/")) drawDropdown(buf)
-        else if (dropdownHeight > 0) eraseDropdown()
-      })
-    })
+    type RlInternal = {
+      line: string
+      cursor: number
+      _ttyWrite: (s: unknown, k: { name?: string; ctrl?: boolean } | undefined) => void
+      _refreshLine: () => void
+    }
+    const rli = rl as unknown as RlInternal
+    const original = rli._ttyWrite.bind(rli)
+    rli._ttyWrite = (s, k) => {
+      if (dropdownOpen && dropdownMatches.length > 0) {
+        const name = k?.name
+        if (name === "up") {
+          dropdownHighlight = (dropdownHighlight - 1 + dropdownMatches.length) % dropdownMatches.length
+          repaintDropdown()
+          return
+        }
+        if (name === "down") {
+          dropdownHighlight = (dropdownHighlight + 1) % dropdownMatches.length
+          repaintDropdown()
+          return
+        }
+        if (name === "return") {
+          // Insert highlighted command into buffer + let readline submit.
+          const chosen = dropdownMatches[dropdownHighlight]
+          rli.line = chosen.name
+          rli.cursor = chosen.name.length
+          eraseDropdown()
+          dropdownOpen = false
+          dropdownMatches = []
+          dropdownHighlight = 0
+          rli._refreshLine()
+          return original(s, k) // submit
+        }
+        if (name === "escape") {
+          eraseDropdown()
+          dropdownOpen = false
+          dropdownMatches = []
+          dropdownHighlight = 0
+          return
+        }
+      }
+      // Default path: let readline handle it, then re-filter.
+      original(s, k)
+      queueMicrotask(updateDropdownFromBuffer)
+    }
   }
 
   let rlClosed = false
@@ -506,7 +557,7 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
   rl.on("SIGINT", () => {
     if (currentTurn) {
       currentTurn.spin?.stop()
-      process.stdout.write(EOL + UI.Style.TEXT_DIM + "(cancelling…)" + UI.Style.TEXT_NORMAL + EOL)
+      process.stdout.write(EOL + PA.dim + "(cancelling…)" + PA.reset + EOL)
       sdk.session.abort({ sessionID }).catch(() => {})
       // turnDone will be triggered by session.status idle event from server.
       return
@@ -558,28 +609,104 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     if (trimmed.length === 0) continue
 
     if (trimmed.startsWith("/")) {
-      const c = trimmed.toLowerCase()
+      const [head, ...rest] = trimmed.split(/\s+/)
+      const c = head.toLowerCase()
+      const arg = rest.join(" ").trim()
       if (c === "/exit" || c === "/quit") break
       if (c === "/help") {
-        UI.empty()
-        for (const ln of HELP_LINES) UI.println(ln)
-        UI.empty()
+        UI.println(renderHelp())
+        continue
+      }
+      if (c === "/welcome") {
+        UI.println(renderWelcome())
         continue
       }
       if (c === "/id") {
-        UI.println(`${UI.Style.TEXT_DIM}session ${sessionID}${UI.Style.TEXT_NORMAL}`)
+        UI.println(`${PA.dim}session ${sessionID}${PA.reset}`)
         continue
       }
       if (c === "/clear") {
         try {
           sessionID = await createSession(sdk)
-          UI.println(`${UI.Style.TEXT_DIM}new session ${sessionID}${UI.Style.TEXT_NORMAL}`)
+          approxChars = 0
+          UI.println(`${PA.dim}new session ${sessionID}${PA.reset}`)
         } catch (err) {
           UI.error(friendlyError(err))
         }
         continue
       }
-      UI.println(`${UI.Style.TEXT_DIM}unknown command: ${trimmed} (try /help)${UI.Style.TEXT_NORMAL}`)
+      if (c === "/cost") {
+        const tokens = Math.round(approxChars / 4)
+        // Rough heuristic: $0.005 / 1K tokens (chat completions ballpark for gpt-5.4)
+        const usd = (tokens / 1000) * 0.005
+        UI.println(`${PA.dim}~${tokens} tok · ~$${usd.toFixed(4)} (heuristic, not billing)${PA.reset}`)
+        continue
+      }
+      if (c === "/model") {
+        if (!arg) {
+          // List available providers + models
+          try {
+            const res = await sdk.config.providers()
+            const providers = res.data?.providers ?? []
+            UI.empty()
+            for (const p of providers) {
+              UI.println(`${PA.brandBold}${p.id}${PA.reset}`)
+              const models = Object.values(p.models ?? {}).slice(0, 8)
+              for (const m of models) {
+                UI.println(`  ${PA.dim}${p.id}/${(m as { id: string }).id}${PA.reset}`)
+              }
+            }
+            UI.empty()
+            UI.println(`${PA.dim}/model <provider/id> to switch · current: ${args.model ?? "(default)"}${PA.reset}`)
+          } catch (err) {
+            UI.error(friendlyError(err))
+          }
+          continue
+        }
+        // Live switch — applies to subsequent turns.
+        args.model = arg
+        UI.println(`${PA.dim}model → ${arg}${PA.reset}`)
+        continue
+      }
+      if (c === "/agent") {
+        if (!arg) {
+          // Hardcoded common agents (full list would need an SDK call we don't have).
+          UI.empty()
+          for (const a of ["build", "plan", "general", "explore"]) {
+            const cur = a === (args.agent ?? "build") ? `${PA.brandBold}* ${PA.reset}` : "  "
+            UI.println(`${cur}${a}`)
+          }
+          UI.empty()
+          UI.println(`${PA.dim}/agent <name> to switch · current: ${args.agent ?? "build"}${PA.reset}`)
+          continue
+        }
+        args.agent = arg
+        UI.println(`${PA.dim}agent → ${arg}${PA.reset}`)
+        continue
+      }
+      if (c === "/sessions") {
+        try {
+          const res = await sdk.session.list()
+          const list = (res.data ?? []).filter((s) => !s.parentID).slice(0, 10)
+          UI.empty()
+          if (list.length === 0) UI.println(`${PA.dim}(no recent sessions)${PA.reset}`)
+          for (const s of list) {
+            const isCur = s.id === sessionID ? `${PA.brandBold}* ${PA.reset}` : "  "
+            const short = s.id.split("_").pop()?.slice(0, 12) ?? s.id
+            const title = s.title ?? "(untitled)"
+            UI.println(`${isCur}${PA.dim}${short}${PA.reset}  ${title}`)
+          }
+          UI.empty()
+        } catch (err) {
+          UI.error(friendlyError(err))
+        }
+        continue
+      }
+      // Unknown command — friendly suggestion.
+      const known = SLASH_COMMANDS.map((c2) => c2.name)
+      const close = known.find((k) => k.startsWith(c.slice(0, 3)))
+      const hint = close ? ` did you mean ${close}?` : ` (/help to list)`
+      UI.println(`${PA.dim}unknown command: ${trimmed}${hint}${PA.reset}`)
       continue
     }
 
@@ -620,5 +747,5 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     }
   }
   void consumer // process.exit() in index.ts will tear it down
-  UI.println(`${UI.Style.TEXT_DIM}bye${UI.Style.TEXT_NORMAL}`)
+  UI.println(`${PA.dim}bye${PA.reset}`)
 }

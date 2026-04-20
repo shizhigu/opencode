@@ -55,6 +55,16 @@ const C = {
   reset: RESET,
 }
 
+/** Public palette aliases for callers that need to print in-palette text outside the renderer module. */
+export const PALETTE_ANSI = {
+  dim: C.dim,
+  brand: C.brand,
+  brandBold: C.brandBold,
+  hi: C.hi,
+  warn: C.warn,
+  reset: RESET,
+}
+
 /** Linearly interpolate between two RGB triplets at t∈[0,1]. */
 function lerpRGB(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
   return [Math.round(a[0] + (b[0] - a[0]) * t), Math.round(a[1] + (b[1] - a[1]) * t), Math.round(a[2] + (b[2] - a[2]) * t)]
@@ -301,14 +311,76 @@ export function userPrompt(continuation = false): string {
   return continuation ? `${C.dim}… ${RESET}` : `${C.user}❯ ${RESET}`
 }
 
-/** Available slash commands — single source of truth for hint + completer. */
+/** Available slash commands — single source of truth for hint + completer + dropdown. */
 export const SLASH_COMMANDS: ReadonlyArray<{ name: string; help: string }> = [
-  { name: "/help", help: "show this list" },
-  { name: "/clear", help: "start a fresh session" },
+  { name: "/help", help: "show this command list" },
+  { name: "/clear", help: "start a fresh session (drop history)" },
   { name: "/id", help: "print current session ID" },
+  { name: "/cost", help: "approximate tokens + USD spent this session" },
+  { name: "/model", help: "list models · /model <name> to switch" },
+  { name: "/agent", help: "list agents · /agent <name> to switch" },
+  { name: "/sessions", help: "list recent sessions in this project" },
+  { name: "/welcome", help: "tour: what this REPL can do" },
   { name: "/exit", help: "leave the REPL" },
   { name: "/quit", help: "leave the REPL" },
 ]
+
+/**
+ * Pretty-printed table of all slash commands for /help. Aligns names so
+ * the help column is readable.
+ */
+export function renderHelp(): string {
+  const visible = SLASH_COMMANDS.filter((c) => c.name !== "/quit")
+  const nameW = Math.max(...visible.map((c) => c.name.length))
+  const lines: string[] = []
+  lines.push("")
+  lines.push(`  ${C.brandBold}slash commands${RESET}`)
+  lines.push("")
+  for (const c of visible) {
+    lines.push(`    ${C.brand}${c.name.padEnd(nameW)}${RESET}    ${C.dim}${c.help}${RESET}`)
+  }
+  lines.push("")
+  lines.push(`  ${C.brandBold}input${RESET}`)
+  lines.push("")
+  lines.push(`    ${C.brand}↑ ↓${RESET}                navigate the slash dropdown`)
+  lines.push(`    ${C.brand}↵  ${RESET}                pick highlighted dropdown entry`)
+  lines.push(`    ${C.brand}esc${RESET}                dismiss the dropdown`)
+  lines.push(`    ${C.brand}\\ <enter>${RESET}          continue input on next line`)
+  lines.push(`    ${C.brand}^C ${RESET}                cancel current turn`)
+  lines.push(`    ${C.brand}^D ${RESET}                exit the REPL (when input is empty)`)
+  lines.push("")
+  return lines.join("\n")
+}
+
+/**
+ * Multi-paragraph onboarding tour shown by /welcome. Highlights the
+ * fork-specific tools (speculate / goal_driven / living_accept) so a
+ * first-time user knows what's possible.
+ */
+export function renderWelcome(): string {
+  const lines: string[] = []
+  lines.push("")
+  lines.push(`  ${C.brandBold}welcome to opencode chat${RESET}`)
+  lines.push("")
+  lines.push(`  This REPL is opencode + a fork that adds three multi-agent tools.`)
+  lines.push(`  Just talk to it — the chat LLM picks the right tool for the task:`)
+  lines.push("")
+  lines.push(`    ${C.brand}speculate${RESET}      ${C.dim}breadth-first: try N parallel approaches, pick the best${RESET}`)
+  lines.push(`                   ${C.dim}good for: perf optimization, refactor, multi-approach bug fix${RESET}`)
+  lines.push("")
+  lines.push(`    ${C.brand}goal_driven${RESET}    ${C.dim}depth-first: subagent loops until criteria pass${RESET}`)
+  lines.push(`                   ${C.dim}good for: failing tests to fix, hard tasks with clear "done"${RESET}`)
+  lines.push("")
+  lines.push(`    ${C.brand}living_accept${RESET}  ${C.dim}commit a suggested diff to a goal-driven/<short> branch${RESET}`)
+  lines.push(`                   ${C.dim}your worktree is never modified — cherry-pick when you're ready${RESET}`)
+  lines.push("")
+  lines.push(`  Try: ${C.warn}"用 speculate 试 2 种方法优化 src/foo.ts 里的 X"${RESET}`)
+  lines.push(`       ${C.warn}"用 goal_driven 修 slow.test.ts 的失败,criteria 是 bun test"${RESET}`)
+  lines.push("")
+  lines.push(`  Type ${C.brand}/help${RESET} for slash commands, or just start typing.`)
+  lines.push("")
+  return lines.join("\n")
+}
 
 /**
  * Dim hint line printed under the status footer. Always-visible reminder
@@ -333,21 +405,35 @@ export function slashCompleter(line: string): [string[], string] {
 }
 
 /**
- * Render the slash dropdown popup that appears live under the prompt
- * as the user types `/`. Returns the multi-line string (does NOT print
- * — the caller draws + erases at the right cursor positions).
+ * Pick the slash commands matching a buffer like "/h". Returns
+ * a copy so callers can hold a stable reference while the user
+ * types more characters.
  */
-export function renderSlashDropdown(prefix: string): { lines: string[]; height: number } {
-  const matches =
-    prefix === "/"
-      ? SLASH_COMMANDS.slice()
-      : SLASH_COMMANDS.filter((c) => c.name.startsWith(prefix))
-  if (matches.length === 0) {
-    const line = `  ${C.dim}no command matches ${C.warn}${prefix}${RESET}`
-    return { lines: [line], height: 1 }
-  }
+export function matchSlashCommands(prefix: string): Array<{ name: string; help: string }> {
+  return prefix === "/"
+    ? SLASH_COMMANDS.slice()
+    : SLASH_COMMANDS.filter((c) => c.name.startsWith(prefix))
+}
+
+/**
+ * Render the slash dropdown popup, with the currently-highlighted entry
+ * shown via a pollen background. `highlight` is a 0-based index into the
+ * matches list; out-of-range values render with no highlight.
+ */
+export function renderSlashDropdown(
+  matches: Array<{ name: string; help: string }>,
+  highlight: number,
+): { lines: string[]; height: number } {
+  if (matches.length === 0) return { lines: [`  ${C.dim}no command matches${RESET}`], height: 1 }
   const nameW = Math.max(...matches.map((m) => m.name.length))
-  const lines = matches.map((m) => `  ${C.brand}${m.name.padEnd(nameW)}${RESET}  ${C.dim}${m.help}${RESET}`)
+  const lines = matches.map((m, i) => {
+    if (i === highlight) {
+      return `${C.bgWarn}  ${m.name.padEnd(nameW)}  ${m.help.padEnd(36)}${RESET}`
+    }
+    return `  ${C.brand}${m.name.padEnd(nameW)}${RESET}  ${C.dim}${m.help}${RESET}`
+  })
+  // Optional one-line footer hint
+  lines.push(`  ${C.dim}↑/↓ navigate · enter to pick · esc dismiss${RESET}`)
   return { lines, height: lines.length }
 }
 
