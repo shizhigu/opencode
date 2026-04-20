@@ -52,6 +52,9 @@ import type { LivingSuggestionsOps } from "@/tool/living_accept"
 import { LivingSpec } from "@/living/spec"
 import { LivingSuggestions } from "@/living/suggestions"
 import { Criteria } from "@/multi-agent/criteria"
+import { GoalDriven } from "@/multi-agent/goal-driven"
+import { createSnapshotDiffProvider } from "@/multi-agent/diff-provider"
+import { Snapshot } from "@/snapshot"
 import { SessionRunState } from "./run-state"
 import { EffectBridge } from "@/effect"
 
@@ -111,6 +114,8 @@ export const layer = Layer.effect(
     const livingSpec = yield* LivingSpec.Service
     const livingSuggestions = yield* LivingSuggestions.Service
     const criteria = yield* Criteria.Service
+    const goalDriven = yield* GoalDriven.Service
+    const snapshot = yield* Snapshot.Service
     const runner = Effect.fn("SessionPrompt.runner")(function* () {
       return yield* EffectBridge.make()
     })
@@ -131,6 +136,9 @@ export const layer = Layer.effect(
     // fresh child session each call keeps the evaluator's context isolated
     // from any prior conversation state; the judge "agent" is just the
     // build agent with the judge prompt baked into its first user message.
+    // GoalDriven needs a DiffProvider — wire the snapshot-based one.
+    yield* goalDriven.setDiffProvider(yield* createSnapshotDiffProvider(snapshot))
+
     yield* criteria.setJudgeRunner((judgeInput) =>
       Effect.gen(function* () {
         const child = yield* sessions
@@ -1773,6 +1781,8 @@ export const defaultLayer = Layer.suspend(() =>
         Bus.layer,
         CrossSpawnSpawner.defaultLayer,
         Criteria.defaultLayer,
+        GoalDriven.defaultLayer,
+        Snapshot.defaultLayer,
       ),
     ),
   ),

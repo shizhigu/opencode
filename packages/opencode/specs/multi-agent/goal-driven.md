@@ -139,9 +139,22 @@ Work toward the goal. Stop when you believe criteria are satisfied.
 
 This is closer to Goal-Driven's "restart with same name" pattern. We don't carry the failed attempt's chat history forward — just a one-line summary of what didn't work. This avoids the subagent doubling down on a wrong path because its context is full of justifications for it.
 
-### 3. Worktree per attempt — not just snapshot fork
+### 3. Snapshot-based isolation in v1, real worktree-per-attempt as future work
 
-`speculate` uses snapshot.restore() between branches in the same worktree. That's fine for short attempts. `goal_driven` may run for tens of minutes per attempt and the subagent may want to run dev servers, install deps, etc. — those would fight in a shared worktree. So each attempt gets its own `git worktree add` directory and runs there. After failure, `git worktree remove`.
+The orchestrator talks to a `DiffProvider` interface (start/diff/reset/commitWinner) — concrete implementations are pluggable. v1 ships a snapshot-based provider that uses opencode's existing `Snapshot.Service`:
+
+- `start()` calls `snapshot.track()` to capture a fork token
+- `diff(forkPoint)` calls `snapshot.diff(forkPoint)` to get the unified diff vs the fork
+- `reset(forkPoint)` calls `snapshot.restore(forkPoint)` to roll the host worktree back between attempts
+- `commitWinner(...)` uses git plumbing (apply --cached → write-tree → commit-tree → update-ref) to land the winning diff on a fresh `goal-driven/<short>` branch — same pattern as `LivingSuggestions.commitToBranch`
+
+Why not real `git worktree add` per attempt:
+
+- opencode subagents already run in the user's project (path-aware tools, LSP roots, MCP server config, etc.). Spinning up a fresh worktree per attempt would invalidate all of that.
+- Goal-Driven is sequential (one attempt at a time), so there's no race between attempts in the shared worktree — the snapshot restore is enough to make each attempt see a clean slate.
+- Real worktree isolation is captured in "Out of scope for v1" below.
+
+The DiffProvider abstraction means a future implementation (real worktree, ephemeral container, etc.) can swap in without changing the orchestration loop.
 
 ### 4. Criteria types
 
@@ -205,6 +218,7 @@ These compositions are not hard-coded; they emerge from the chat LLM choosing to
 
 ## Out of scope for v1, future work
 
+- Real `git worktree add` per attempt (parallel attempts; subagent dev servers + installs that don't disturb the host worktree)
 - Resume-from-attempt-N for >24h runs
 - Per-attempt token budgets (in addition to iteration count)
 - Live REPL progress dashboard (will land in REPL polish phase)

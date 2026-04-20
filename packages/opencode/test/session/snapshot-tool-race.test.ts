@@ -24,6 +24,7 @@ import { SessionSummary } from "../../src/session/summary"
 import { LivingSpec } from "../../src/living/spec"
 import { LivingSuggestions } from "../../src/living/suggestions"
 import { Criteria } from "../../src/multi-agent/criteria"
+import { GoalDriven } from "../../src/multi-agent/goal-driven"
 import { MessageV2 } from "../../src/session/message-v2"
 import { Log } from "../../src/util"
 import { provideTmpdirServer } from "../fixture/fixture"
@@ -156,6 +157,7 @@ function makeHttp() {
       Layer.provide(LivingSpec.defaultLayer),
       Layer.provide(LivingSuggestions.defaultLayer),
       Layer.provide(Criteria.defaultLayer),
+      Layer.provide(GoalDriven.defaultLayer),
       Layer.provideMerge(deps),
     ),
   )
