@@ -1,0 +1,19 @@
+Run an ambiguous coding task as N parallel speculative attempts and return the verifier-validated winner.
+
+USE THIS WHEN the task is one of:
+- Performance optimization where multiple algorithmic approaches could win
+- Refactor where structure / naming / API shape is debatable
+- Multi-approach bug fixes where the right minimal patch is unclear
+- Tightening / simplifying logic that has more than one reasonable shape
+
+Each speculation is an isolated child agent session running on a snapshot fork point. After all attempts finish, type-check + test run on each branch and the arbiter picks the winner. The winning unified diff is returned but is NOT applied to the user's worktree — it sits as a pending suggestion.
+
+Output:
+- `summary`: one-line human-readable result for the user
+- `suggestionID`: pass to `living_accept` to commit the diff to a `living/<short>` branch (worktree stays clean)
+- `diff`: unified diff text (so you can quote relevant hunks back to the user)
+- `verifiers`: per-verifier pass/fail with metric
+
+If `ok: false`, the task either had no winner (all attempts failed verification) or no branch produced changes. Report the reason verbatim and offer a different approach.
+
+DO NOT use this tool for trivial edits, single-file rewrites with one obvious answer, or tasks the user has already constrained tightly. Two speculations cost two LLM sessions plus two verifier runs — only worth it when there's real uncertainty.

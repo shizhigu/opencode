@@ -27,6 +27,8 @@ import { SessionProcessor } from "../../src/session/processor"
 import { SessionPrompt } from "../../src/session/prompt"
 import { SessionRevert } from "../../src/session/revert"
 import { SessionRunState } from "../../src/session/run-state"
+import { LivingSpec } from "../../src/living/spec"
+import { LivingSuggestions } from "../../src/living/suggestions"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { SessionStatus } from "../../src/session/status"
 import { Skill } from "../../src/skill"
@@ -194,6 +196,8 @@ function makeHttp() {
       Layer.provideMerge(trunc),
       Layer.provide(Instruction.defaultLayer),
       Layer.provide(SystemPrompt.defaultLayer),
+      Layer.provide(LivingSpec.defaultLayer),
+      Layer.provide(LivingSuggestions.defaultLayer),
       Layer.provideMerge(deps),
     ),
   ).pipe(Layer.provide(summary))

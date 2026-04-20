@@ -1,0 +1,11 @@
+Accept a pending speculative suggestion produced by the `speculate` tool and commit it to a new git branch.
+
+Behavior:
+- Creates `living/<task>-<short>` branch (or your custom prefix) from the current HEAD.
+- Commits the suggestion's diff to that branch via git plumbing.
+- The user's worktree is NEVER touched — they remain on their original branch with no staged or unstaged changes.
+- After this returns ok, tell the user the branch name and that they can `git cherry-pick` or `git merge` it when ready.
+
+If the suggestion ID is unknown, the suggestion has already been accepted/rejected, or the apply fails (e.g. patch no longer cleanly applies because files moved), the tool returns an error — do NOT retry the same id.
+
+Only call this when the user has explicitly approved the suggestion you presented from `speculate`. Never auto-accept your own speculations.

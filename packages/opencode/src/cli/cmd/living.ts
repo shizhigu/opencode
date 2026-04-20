@@ -1,11 +1,15 @@
 /**
- * `opencode living ...` — manual control over the Living Spec system.
+ * `opencode living ...` — manual control over the legacy rule-driven path.
  *
  *   opencode living rules                — list discovered .opencode/living/*.md
  *   opencode living trigger <file>       — manually fire a TaskSpawned for a file
  *   opencode living run <rule> <file>    — bypass rule matching, run named rule on file directly
+ *   opencode living suggest list/...     — inspect/accept/reject pending suggestions
  *
- * Useful for demos and debugging without waiting for file-watcher events.
+ * The intended user-facing entry-point is now the `speculate` and `living_accept`
+ * tools inside the chat agent (TUI). These CLI commands remain for demos,
+ * scripting, and debugging the file-watcher → rule → speculation pipeline
+ * without going through the LLM.
  */
 
 import { Effect } from "effect"

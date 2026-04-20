@@ -47,6 +47,10 @@ import { Cause, Effect, Exit, Layer, Option, Scope, Context } from "effect"
 import { EffectLogger } from "@/effect"
 import { InstanceState } from "@/effect"
 import { TaskTool, type TaskPromptOps } from "@/tool/task"
+import type { LivingSpecOps } from "@/tool/speculate"
+import type { LivingSuggestionsOps } from "@/tool/living_accept"
+import { LivingSpec } from "@/living/spec"
+import { LivingSuggestions } from "@/living/suggestions"
 import { SessionRunState } from "./run-state"
 import { EffectBridge } from "@/effect"
 
@@ -103,6 +107,8 @@ export const layer = Layer.effect(
     const summary = yield* SessionSummary.Service
     const sys = yield* SystemPrompt.Service
     const llm = yield* LLM.Service
+    const livingSpec = yield* LivingSpec.Service
+    const livingSuggestions = yield* LivingSuggestions.Service
     const runner = Effect.fn("SessionPrompt.runner")(function* () {
       return yield* EffectBridge.make()
     })
@@ -114,6 +120,15 @@ export const layer = Layer.effect(
         prompt: (input: PromptInput) => prompt(input),
       } satisfies TaskPromptOps
     })
+
+    // Late-bind LivingSpec → SessionPrompt.prompt 解开 layer 级循环。
+    // LivingSpec.layer 不直接依赖 SessionPrompt.Service,运行时才把 prompt fn 装进来。
+    yield* livingSpec.setPromptRunner((input) => prompt(input as PromptInput))
+
+    const livingSpecOps: LivingSpecOps = { speculate: (input) => livingSpec.speculate(input) }
+    const livingSuggestionsOps: LivingSuggestionsOps = {
+      accept: (id, opts) => livingSuggestions.accept(id, opts),
+    }
 
     const cancel = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
       yield* elog.info("cancel", { sessionID })
@@ -370,7 +385,13 @@ NOTE: At any point in time through this workflow you should feel free to ask the
         abort: options.abortSignal!,
         messageID: input.processor.message.id,
         callID: options.toolCallId,
-        extra: { model: input.model, bypassAgentCheck: input.bypassAgentCheck, promptOps },
+        extra: {
+          model: input.model,
+          bypassAgentCheck: input.bypassAgentCheck,
+          promptOps,
+          livingSpecOps,
+          livingSuggestionsOps,
+        },
         agent: input.agent.name,
         messages: input.messages,
         metadata: (val) =>
@@ -598,7 +619,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
           sessionID,
           abort: taskAbort.signal,
           callID: part.callID,
-          extra: { bypassAgentCheck: true, promptOps },
+          extra: { bypassAgentCheck: true, promptOps, livingSpecOps, livingSuggestionsOps },
           messages: msgs,
           metadata: (val: { title?: string; metadata?: Record<string, any> }) =>
             Effect.gen(function* () {
@@ -1275,6 +1296,13 @@ NOTE: At any point in time through this workflow you should feel free to ask the
 
     const prompt: (input: PromptInput) => Effect.Effect<MessageV2.WithParts> = Effect.fn("SessionPrompt.prompt")(
       function* (input: PromptInput) {
+        // Force LivingSuggestions to init so its bus.subscribeCallback for
+        // SuggestionReady is in place BEFORE any speculate tool fires it.
+        // Idempotent: InstanceState caches by InstanceContext, so per-instance
+        // we pay this once. Must happen here (in instance context), not at
+        // SessionPrompt.layer init, which runs outside any instance scope.
+        yield* livingSuggestions.init()
+
         const session = yield* sessions.get(input.sessionID)
         yield* revert.cleanup(session)
         const message = yield* createUserMessage(input)
@@ -1690,6 +1718,8 @@ export const defaultLayer = Layer.suspend(() =>
     Layer.provide(Session.defaultLayer),
     Layer.provide(SessionRevert.defaultLayer),
     Layer.provide(SessionSummary.defaultLayer),
+    Layer.provide(LivingSpec.defaultLayer),
+    Layer.provide(LivingSuggestions.defaultLayer),
     Layer.provide(
       Layer.mergeAll(
         Agent.defaultLayer,

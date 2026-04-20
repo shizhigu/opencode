@@ -21,6 +21,8 @@ import { LLM } from "../../src/session/llm"
 import { SessionPrompt } from "../../src/session/prompt"
 import { SessionRevert } from "../../src/session/revert"
 import { SessionSummary } from "../../src/session/summary"
+import { LivingSpec } from "../../src/living/spec"
+import { LivingSuggestions } from "../../src/living/suggestions"
 import { MessageV2 } from "../../src/session/message-v2"
 import { Log } from "../../src/util"
 import { provideTmpdirServer } from "../fixture/fixture"
@@ -150,6 +152,8 @@ function makeHttp() {
       Layer.provideMerge(trunc),
       Layer.provide(Instruction.defaultLayer),
       Layer.provide(SystemPrompt.defaultLayer),
+      Layer.provide(LivingSpec.defaultLayer),
+      Layer.provide(LivingSuggestions.defaultLayer),
       Layer.provideMerge(deps),
     ),
   )
