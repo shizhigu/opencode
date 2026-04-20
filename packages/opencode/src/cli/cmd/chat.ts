@@ -206,6 +206,44 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
     }
   }
 
+  // goal_driven progress tracker. The tool fires bus events for every
+  // attempt transition (multiagent.goal.attempt.{started,completed} +
+  // multiagent.goal.finished). When one fires we stop the regular
+  // "thinking" spinner and start a goal_driven-specific progress line.
+  // When goal_driven finishes the regular spinner resumes — the LLM is
+  // probably still composing the final reply.
+  const goalDrivenState = new Map<
+    string,
+    { startedAt: number; maxIterations: number; lastAttempt: number; lastStatus: string }
+  >()
+  const renderGoalProgress = (taskID: string) => {
+    const s = goalDrivenState.get(taskID)
+    if (!s) return
+    const elapsedSec = Math.floor((Date.now() - s.startedAt) / 1000)
+    const min = Math.floor(elapsedSec / 60)
+    const elapsed = min > 0 ? `${min}m${elapsedSec % 60}s` : `${elapsedSec}s`
+    const label =
+      `goal_driven · attempt ${s.lastAttempt}/${s.maxIterations} · ${elapsed} · ${s.lastStatus}`
+    if (process.stdout.isTTY) {
+      process.stdout.write(`\r\x1b[2K${UI.Style.TEXT_DIM}◐ ${label}${UI.Style.TEXT_NORMAL}`)
+    } else {
+      process.stdout.write(`◐ ${label}${EOL}`)
+    }
+  }
+  let goalProgressTimer: ReturnType<typeof setInterval> | undefined
+  const stopGoalProgressTimer = () => {
+    if (goalProgressTimer) {
+      clearInterval(goalProgressTimer)
+      goalProgressTimer = undefined
+    }
+    if (process.stdout.isTTY) process.stdout.write(`\r\x1b[2K`)
+  }
+  const startGoalProgressTimer = (taskID: string) => {
+    stopGoalProgressTimer()
+    if (!process.stdout.isTTY) return // non-TTY only prints on event boundaries
+    goalProgressTimer = setInterval(() => renderGoalProgress(taskID), 1000)
+  }
+
   const consumer = (async () => {
     const printedAssistantHeader = new Set<string>()
     try {
@@ -224,6 +262,69 @@ async function runChat(sdk: OpencodeClient, args: ChatArgs) {
               msg = String(props.error.data.message)
             }
             turnError(friendlyError(new Error(msg)))
+            continue
+          }
+
+          // ── goal_driven progress events (from MultiAgentEvent bus) ──
+          // The chat session that called the goal_driven tool is the one we
+          // care about; the subagent sessions' events flow on the same bus
+          // but those are internal noise. We don't have a direct sessionID
+          // on these events (taskID is the orchestrator's identity), so we
+          // track based on whether we have an in-flight turn.
+          if ((event.type as string) === "multiagent.goal.started") {
+            if (!currentTurn) continue
+            const taskID = (event.properties as { taskID: string }).taskID
+            const maxIterations = (event.properties as { maxIterations: number }).maxIterations
+            goalDrivenState.set(taskID, {
+              startedAt: Date.now(),
+              maxIterations,
+              lastAttempt: 0,
+              lastStatus: "starting",
+            })
+            // Stop the regular spinner — replace with goal-driven progress.
+            if (currentTurn?.spin) {
+              currentTurn.spin.stop()
+              currentTurn.spin = null
+            }
+            UI.empty()
+            startGoalProgressTimer(taskID)
+            renderGoalProgress(taskID)
+            continue
+          }
+          if ((event.type as string) === "multiagent.goal.attempt.started") {
+            const taskID = (event.properties as { taskID: string }).taskID
+            const index = (event.properties as { index: number }).index
+            const s = goalDrivenState.get(taskID)
+            if (s) {
+              s.lastAttempt = index + 1
+              s.lastStatus = "subagent running"
+              renderGoalProgress(taskID)
+            }
+            continue
+          }
+          if ((event.type as string) === "multiagent.goal.attempt.completed") {
+            const taskID = (event.properties as { taskID: string }).taskID
+            const status = (event.properties as { status: string }).status
+            const s = goalDrivenState.get(taskID)
+            if (s) {
+              s.lastStatus = status
+              renderGoalProgress(taskID)
+            }
+            continue
+          }
+          if ((event.type as string) === "multiagent.goal.finished") {
+            const taskID = (event.properties as { taskID: string }).taskID
+            const status = (event.properties as { status: string }).status
+            stopGoalProgressTimer()
+            goalDrivenState.delete(taskID)
+            UI.println(
+              `${UI.Style.TEXT_DIM}● goal_driven ${status}${UI.Style.TEXT_NORMAL}`,
+            )
+            // Resume the regular spinner so the user knows the chat LLM is
+            // still composing its reply with the tool result.
+            if (currentTurn) {
+              currentTurn.spin = spinner("thinking")
+            }
             continue
           }
 
